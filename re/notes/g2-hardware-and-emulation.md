@@ -1574,6 +1574,26 @@ it would make one DSP thread enough for light patches and speed heavy ones up), 
 the chain (A6 | A5 A4 | A3 by load), more specialised ColdFire handlers (MOVEM, ADD/SUB, AND, shifts) or a
 predecoded instruction cache.
 
+**2026-12-28: the DMA's direct path and link-time optimisation** (Apple M5, macOS 27.3.1). The first item of "Next"
+above: `DmaChannel::execEsaiLine` (`emu/g2emu/dsp56300/dmaEsaiLine.inl`) moves a line between the ESAI's registers
+and X/Y memory in one piece, and the emulator's libraries are built with LTO in Release. x real time, `g2emurun
+--model g2x` with a held chord (three notes, seven on eight DSPs) over 5 emulated seconds, median of 4-5 alternated
+runs; the machine was **not quiet** (load average 3.6-4.9, a backup held one core), so provisional:
+
+| Patch, DSPs, DSP threads | before | + direct path | + LTO |
+|---|---|---|---|
+| B01 (light), four, 2 | 4.26 | 4.10 (-4 %) | 4.09 (**-4 %**) |
+| B13 (heavy), four, 2 | 3.00 | 3.38 (+13 %) | 3.68 (**+23 %**) |
+| B01, eight, 3 | 2.87 | 3.44 (+20 %) | 3.76 (**+31 %**) |
+| B13, eight, 3 | 1.87 | 2.11 (+13 %) | 2.28 (**+22 %**) |
+| B01, four, 1 | 2.43 | 2.88 (+19 %) | 3.30 (**+36 %**) |
+
+B01 on four DSPs with two threads gets no faster (3-5 % slower in three series): the ColdFire's thread limits it
+there. Its busy CPU per DSP thread fell all the same (0.22, 0.20 -> 0.16, 0.15 s per emulated second); that the
+DSPs now wait more often, and the ColdFire rings them awake, is a guess. Nothing the machine computes changed: same
+WAV and instruction counts at `threads = 0` for seven bench-pack patches on four and on eight DSPs. Not measured: an
+M1, real time beside a DAW, Windows, Linux.
+
 The first version's speed (2026-10-10 morning, before the work above; other programs kept the machine busy, load
 about 10, threads at priority 31):
 

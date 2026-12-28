@@ -103,6 +103,27 @@ g2_patch_file(${dsp56300_SOURCE_DIR}/source/dsp56kEmu/dma.cpp
 
 ")
 
+# Link-time optimisation in Release for the emulator's libraries (dsp56300's, asmjit, the ColdFire core, g2emu), where
+# the compiler has it: small functions of one file run in the inner loops of another (Esai::readRX in the DMA, the DSP's
+# peripherals in g2emu). The plugin itself has it from juce_recommended_lto_flags; the library's own build files have
+# it too, except with GCC, but we don't use those. A policy: asmjit asks for a CMake older than the property.
+# Only with the compilers CI builds with: Clang elsewhere than on a Mac needs a linker plugin or lld for every program
+# that links these libraries, which the check below (one program that is itself built this way) does not tell.
+set(G2_EMU_LTO OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|GNU|MSVC)$")
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT G2_EMU_LTO LANGUAGES CXX)
+endif()
+if(NOT G2_EMU_LTO)
+  message(STATUS "g2emu: no link-time optimisation with this compiler")
+endif()
+set(CMAKE_POLICY_DEFAULT_CMP0069 NEW)
+function(g2_emu_lto)
+  if(G2_EMU_LTO)
+    set_target_properties(${ARGN} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+  endif()
+endfunction()
+
 if(NOT TARGET dsp56kEmu)
   # Only the libraries: the emulator, its base and asmjit (not its tests or tools).
   set(ASMJIT_STATIC TRUE)
@@ -121,6 +142,14 @@ if(NOT TARGET dsp56kEmu)
       set_target_properties(${_t} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     endif()
   endforeach()
+  g2_emu_lto(asmjit dsp56kBase dsp56kEmu)
+  # What links them (the plugin, the tools, the tests) generates the code: with GCC on several cores instead of one,
+  # with MSVC without its linker starting again to do it. Apple's linker needs no flag.
+  if(G2_EMU_LTO AND MSVC)
+    target_link_options(dsp56kEmu INTERFACE $<$<CONFIG:Release>:/LTCG>)
+  elseif(G2_EMU_LTO AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10.1)
+    target_link_options(dsp56kEmu INTERFACE $<$<CONFIG:Release>:-flto=auto>)
+  endif()
 endif()
 
 # The research tools below (3.5-3.8, the Python emulator; g2emu replaced them) step the interpreter in
@@ -312,6 +341,7 @@ target_compile_features(g2coldfire PUBLIC cxx_std_20)
 # path asks (always_inline fetch16 & co.).
 set_target_properties(g2coldfire PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
+g2_emu_lto(g2coldfire)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   target_compile_options(g2coldfire PRIVATE -fno-semantic-interposition)
 endif()
@@ -332,6 +362,7 @@ target_include_directories(g2emu SYSTEM PRIVATE ${dsp56300_SOURCE_DIR}/source)
 target_link_libraries(g2emu PUBLIC g2proto g2clavia PRIVATE g2coldfire dsp56kEmu)  # g2clavia: the .dmg
 target_compile_features(g2emu PUBLIC cxx_std_20)
 set_target_properties(g2emu PROPERTIES POSITION_INDEPENDENT_CODE ON)
+g2_emu_lto(g2emu)
 
 # g2emurun: boots the user's firmware, connects our protocol client, uploads patches, plays notes, records the DACs
 # and reports the speed (the firmware-gated check of the whole machine).
