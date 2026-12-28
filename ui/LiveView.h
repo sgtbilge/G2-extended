@@ -25,6 +25,9 @@ public:
     // Gives the keyboard the computer keyboard's focus (when the view is shown).
     void focusKeyboard();
 
+    // Double-clicking the main patch LCD (above Keyboard Assign) opens the Patch Library.
+    std::function<void()> onOpenLibrary;
+
     void paint(juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
@@ -41,6 +44,9 @@ private:
 
     EmulatorHost* host_ = nullptr;
     PanelSnapshot snapshot_;
+    LiveMidiSnapshot midi_;
+    std::uint64_t lastReleaseGen_ = 0;
+    float releaseFlash_ = 0.0f; // 1 -> 0 fade over ~1.2 s after Note Off (0x80) for REL badge
     juce::MidiKeyboardState keyState_;
     std::unique_ptr<Panel> panel_;
     std::unique_ptr<Controllers> controllers_;

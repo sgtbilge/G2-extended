@@ -5,6 +5,7 @@
 #pragma once
 
 #include "G2Panel.h"
+#include "LiveMidiTelemetry.h"
 
 #include <juce_core/juce_core.h>
 
@@ -97,6 +98,9 @@ public:
     // A key of the panel's keyboard (the G2X's 61 keys, C1-C6: MIDI notes 36-96), velocity 0 .. 1. The OS plays it
     // as its own keyboard (focus, octave shift, KB Hold, split); false when there is no emulated panel.
     virtual bool panelKey(int midiNote, bool down, float velocity) { juce::ignoreUnused(midiNote, down, velocity); return false; }
+    // Live key-related MIDI input state (held/sustained notes, velocity, PolyAT/Channel AT, release velocity,
+    // pitch bend, mod wheel, sustain pedal) from external MIDI/DAW and the on-screen keyboard.
+    virtual LiveMidiSnapshot liveMidi() const { return {}; }
 };
 
 } // namespace g2ui

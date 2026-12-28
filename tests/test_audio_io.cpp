@@ -158,3 +158,67 @@ TEST_CASE("The stand-alone app opens no audio input until the user chooses one",
     REQUIRE(start.has_value());
     CHECK(start->output == "AirPods");
 }
+
+TEST_CASE("DropoutTracker: ignores silent/warmup gaps, counts audible dropouts, clears after clean playback", "[audioio]")
+{
+    constexpr double kRate = 96000.0;
+    constexpr std::size_t kBlock = 960; // 10 ms at 96 kHz
+    g2io::DropoutTracker t;
+
+    // During startup warmup (< 250 ms), even audible short reads do not trip the warning.
+    for (int i = 0; i < 10; ++i)
+        t.record(kBlock, 0, 0.5f, kRate);
+    CHECK(t.count() == 0);
+
+    // 250 ms of clean blocks arms the tracker.
+    for (int i = 0; i < 25; ++i)
+        t.record(kBlock, kBlock, 0.0f, kRate);
+    CHECK(t.count() == 0);
+
+    // Armed, but silent (boot/idle/patch load): zero-filling silence is inaudible, so count stays 0.
+    for (int i = 0; i < 10; ++i)
+        t.record(kBlock, kBlock / 2, 0.0f, kRate);
+    CHECK(t.count() == 0);
+
+    // Partial-block short read while audio is audible counts as 1 dropout.
+    t.record(kBlock, kBlock / 2, 0.25f, kRate);
+    CHECK(t.count() == 1);
+
+    // Immediately following full-block gap (got == 0, peak == 0) is still inside the 100 ms signal-hold window -> counts.
+    t.record(kBlock, 0, 0.0f, kRate);
+    CHECK(t.count() == 2);
+
+    // After > 100 ms of silence, another silent gap does not add to the count.
+    for (int i = 0; i < 15; ++i)
+        t.record(kBlock, kBlock, 0.0f, kRate);
+    t.record(kBlock, 0, 0.0f, kRate);
+    CHECK(t.count() == 2);
+
+    // 9.5 seconds of clean blocks is not yet enough to clear (threshold is 10 s).
+    for (int i = 0; i < 950; ++i)
+        t.record(kBlock, kBlock, 0.1f, kRate);
+    CHECK(t.count() == 2);
+
+    // Another audible dropout resets the 10 s clean timer.
+    t.record(kBlock, kBlock - 1, 0.1f, kRate);
+    CHECK(t.count() == 3);
+
+    // 10 full seconds (1000 * 10 ms) of uninterrupted clean blocks clears the notice automatically.
+    for (int i = 0; i < 1000; ++i)
+        t.record(kBlock, kBlock, 0.1f, kRate);
+    CHECK(t.count() == 0);
+
+    // Audible dropout followed by reset() (e.g. buffer setting or device change) clears immediately and re-arms warmup.
+    t.record(kBlock, kBlock / 2, 0.2f, kRate);
+    CHECK(t.count() == 1);
+    t.reset();
+    CHECK(t.count() == 0);
+    // First short read right after reset() is during warmup -> ignored.
+    t.record(kBlock, 0, 0.2f, kRate);
+    CHECK(t.count() == 0);
+    // After 250 ms of clean blocks it is armed again and catches real audible dropouts.
+    for (int i = 0; i < 25; ++i)
+        t.record(kBlock, kBlock, 0.2f, kRate);
+    t.record(kBlock, kBlock / 2, 0.2f, kRate);
+    CHECK(t.count() == 1);
+}

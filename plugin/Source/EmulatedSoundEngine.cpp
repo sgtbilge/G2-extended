@@ -61,7 +61,8 @@ juce::String EmulatedSoundEngine::diagnostics() const
     return "emulator speed while running " + juce::String(s.speed, 2) + "x, longest chunk "
          + juce::String(s.longestChunkMs, 1) + " ms, DSP threads " + juce::String(runner_->machine().stats().dspThreads)
          + (s.realtime ? " (real-time)" : "") + ", buffer " + juce::String(runner_->bufferMs(), 0) + " ms, "
-         + juce::String(static_cast<juce::int64>(dropouts())) + " dropouts"
+         + juce::String(static_cast<juce::int64>(dropouts())) + " dropouts ("
+         + juce::String(static_cast<juce::int64>(s.shortReads)) + " short reads)"
          + ", buffered " + juce::String(static_cast<int>(runner_->available())) + " frames, input frames late "
          + juce::String(static_cast<juce::int64>(s.inputMissing))
          + "\nMaster Clock display: '" + juce::String(runner_->machine().panel().displays[1].text(0)) + "' / '"
@@ -70,15 +71,14 @@ juce::String EmulatedSoundEngine::diagnostics() const
 
 std::uint64_t EmulatedSoundEngine::dropouts() const
 {
-    if (!playing_.load(std::memory_order_acquire))
-        return 0;
-    return runner_->stats().shortReads - shortBefore_.load(std::memory_order_relaxed);
+    return dropouts_.count();
 }
 
 void EmulatedSoundEngine::setBuffer(g2io::Buffer buffer)
 {
     buffer_ = buffer;
     runner_->setBufferMs(g2io::reserveMs(buffer));
+    dropouts_.reset();
 }
 
 int EmulatedSoundEngine::latencySamples(g2io::Buffer buffer) const
@@ -145,6 +145,7 @@ void EmulatedSoundEngine::prepare(double sampleRate, int maxBlock)
     framesRead_ = 0;
     rendered_ = 0;
     lastBlock_ = 0;
+    dropouts_.reset();
 }
 
 void EmulatedSoundEngine::collectMidiOut(std::size_t framesRead)
@@ -219,6 +220,7 @@ void EmulatedSoundEngine::render(juce::AudioBuffer<float>& out, const juce::Midi
 
     // The 96 kHz frames this block's samples take: exactly, from where the output converter is.
     const auto more = down_.needs(static_cast<std::size_t>(frames));
+    std::size_t got = 0;
     if (more > 0) {
         if (offline_) {
             // A bounce asks faster than real time: wait for the machine (up to 2 s per block).
@@ -239,12 +241,8 @@ void EmulatedSoundEngine::render(juce::AudioBuffer<float>& out, const juce::Midi
         up_.advance(more);
         runner_->write(inFrames_.data(), more);
         frames_.resize(more * 4);
-        const auto got = runner_->read(frames_.data(), more); // silence for what is not there yet (booting, too slow)
+        got = runner_->read(frames_.data(), more); // silence for what is not there yet (booting, too slow)
         collectMidiOut(more);
-        if (got == more && !playing_.load(std::memory_order_relaxed)) {
-            shortBefore_.store(runner_->stats().shortReads, std::memory_order_relaxed);
-            playing_.store(true, std::memory_order_release);
-        }
     }
     if (outs_.getNumSamples() < frames)
         outs_.setSize(4, frames, false, false, true);
@@ -274,4 +272,6 @@ void EmulatedSoundEngine::render(juce::AudioBuffer<float>& out, const juce::Midi
         for (int c = 0; c < last; ++c)
             out.addFrom(0, 0, outs_.getReadPointer(c), frames, 0.5f);
     }
+    if (more > 0 && !offline_ && runner_->machine().dacClock() != 0)
+        dropouts_.record(more, got, out.getMagnitude(0, frames), g2emu::Machine::FrameRate);
 }

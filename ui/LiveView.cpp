@@ -1,4 +1,5 @@
 #include "LiveView.h"
+#include "LivePanelLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,25 +30,6 @@ const char* panelLabel(PanelButton b)
 
 namespace {
 
-// ---- The panel's geometry -------------------------------------------------------------------------------------
-// Panel units, measured on the v1.2 manual's drawing of the G2/G2X front panel (the System functions section in its
-// own units, the Sound functions section in units 1.3947 times smaller, offset by 1270: sx/sy below convert them).
-// The colours and the printed labels follow photos of a production G2X, which differ from the drawing.
-
-constexpr float kSnd = 1.3947f, kSndX = 1270.0f;
-constexpr float kPanelW = 3890.0f, kPanelH = 1050.0f; // the navy frame and the red strip below it
-
-juce::Rectangle<float> R(float x1, float y1, float x2, float y2) { return {x1, y1, x2 - x1, y2 - y1}; }
-float sx(float x) { return kSndX + x * kSnd; }
-float sy(float y) { return y * kSnd; }
-juce::Rectangle<float> SR(float x1, float y1, float x2, float y2) { return R(sx(x1), sy(y1), sx(x2), sy(y2)); }
-juce::Point<float> SP(float x, float y) { return {sx(x), sy(y)}; }
-
-constexpr float kKnobX[kPanelKnobs] = {107, 288, 509, 690, 912, 1094, 1316, 1497}; // Sound section units
-constexpr float kVarX[8] = {105, 213, 320, 428, 537, 645, 753, 861};
-constexpr float kPageY[5][2] = {{325, 367}, {398, 440}, {470, 512}, {542, 584}, {616, 658}};
-constexpr float kLcdX[4] = {0, 400, 803, 1210};
-
 // Authentic Nord Modular G2X hardware palette (sampled from production G2X photos):
 // Nord Red chassis, deep matte slate-indigo surround & cheek, anodized warm silver-grey plates,
 // chartreuse-green backlit 16x2 LCDs, crimson-red LED rings, birch wood Pitch Stick, and stone wheels.
@@ -61,127 +43,17 @@ const juce::Colour kBody{0xffc6192b},    // Nord Red chassis
     kLcdLit{0xffb7dc38}, kLcdOff{0xff697834}, kLcdInk{0xff182206}, kBezel{0xff1c1e22},
     kButton{0xff2b2d32}, kStore{0xffd9382e}, kLedOff{0xff4a2026}, kLedOn{0xffff2234},
     kText{0xff181a1f}, kSubText{0xff1c2d6e}, kKnobRing{0xff222429}, kSegment{0xff3d252a}, kKnobCap{0xff26282e},
-    kWood{0xffc8863c}, kStone{0xffb6b4ac}, kGreen{0xff48f038};
+    kWood{0xffc8863c}, kStone{0xffb6b4ac}, kGreen{0xff48f038},
+    kAmber{0xffe6a94c}, kMint{0xff5ec28f}, kRose{0xffe57a8a}, kFelt{0xff7a0f14};
 
-enum class Style { Normal, Red, Light };
+juce::Rectangle<float> toJuce(const RectF& r) { return {r.x, r.y, r.w, r.h}; }
+juce::Point<float> toJuce(const PointF& p) { return {p.x, p.y}; }
+juce::Colour toJuce(const RgbaF& c) { return juce::Colour::fromFloatRGBA(c.r, c.g, c.b, c.a); }
 
-struct ButtonSpec {
-    PanelButton id;
-    juce::Rectangle<float> r;
-    Style style = Style::Normal;
-};
-
-std::vector<ButtonSpec> buttons()
+void drawButton(juce::Graphics& g, PanelButton id, juce::Rectangle<float> r, PanelButtonStyle style, bool down)
 {
-    using B = PanelButton;
-    std::vector<ButtonSpec> v = {
-        {B::System, R(585, 152, 712, 210)}, {B::Patch, R(747, 152, 874, 210)}, {B::Store, R(909, 152, 1036, 210), Style::Red},
-        {B::DisplayMode, R(1118, 150, 1246, 212)},
-        {B::NavUp, R(212, 352, 338, 410)}, {B::NavLeft, R(148, 446, 274, 505)}, {B::NavRight, R(278, 446, 406, 505)},
-        {B::NavDown, R(212, 540, 338, 598)},
-        {B::LoadPatch, R(444, 560, 504, 684)}, {B::PerformanceMode, R(1166, 324, 1228, 446)},
-        {B::SlotA, R(546, 597, 672, 656)}, {B::SlotB, R(681, 597, 808, 656)}, {B::SlotC, R(816, 597, 942, 656)},
-        {B::SlotD, R(951, 597, 1078, 656)}, {B::KbSplit, R(1128, 597, 1255, 656)},
-        {B::OctaveDown, R(454, 859, 582, 918)}, {B::OctaveUp, R(586, 859, 712, 918)},
-        {B::KbHold, R(780, 859, 907, 918)}, {B::FocusCopy, R(975, 859, 1102, 918)},
-        {B::Shift, R(1184, 797, 1246, 919), Style::Light},
-        {B::Morph, SR(941, 616, 1031, 658)}, {B::PatchSettings, SR(1654, 110, 1744, 152)},
-        {B::Column1, SR(1282, 615, 1370, 657)}, {B::Column2, SR(1389, 615, 1477, 657)},
-        {B::Column3, SR(1501, 615, 1589, 657)},
-    };
-    for (int k = 0; k < kPanelKnobs; ++k)
-        v.push_back({static_cast<B>(static_cast<int>(B::Knob1) + k), SR(kKnobX[k] - 45, 478, kKnobX[k] + 45, 520)});
-    for (int i = 0; i < 8; ++i)
-        v.push_back({static_cast<B>(static_cast<int>(B::Var1) + i), SR(kVarX[i] - 45, 616, kVarX[i] + 45, 658)});
-    for (int i = 0; i < 5; ++i)
-        v.push_back({static_cast<B>(static_cast<int>(B::PageA) + i), SR(1654, kPageY[i][0], 1744, kPageY[i][1])});
-    return v;
-}
-
-struct LedSpec {
-    PanelLed id;
-    juce::Point<float> c;
-};
-
-std::vector<LedSpec> leds()
-{
-    using L = PanelLed;
-    std::vector<LedSpec> v = {
-        {L::Midi, {160, 308}}, {L::MicLow, {412, 309}}, {L::MicMid, {455, 309}}, {L::MicHigh, {497, 309}},
-        {L::System, {594, 117}}, {L::Patch, {756, 117}}, {L::Store, {918, 117}}, {L::SubFunc, {1218, 246}},
-        {L::PerformanceMode, {1218, 297}}, {L::LoadPatch, {472, 534}},
-        {L::SlotA, {598, 561}}, {L::SlotB, {734, 561}}, {L::SlotC, {870, 561}}, {L::SlotD, {1005, 561}},
-        {L::FocusA, {598, 687}}, {L::FocusB, {734, 687}}, {L::FocusC, {870, 687}}, {L::FocusD, {1005, 687}},
-        {L::KbSplit, {1132, 560}},
-        {L::Octave1, {498, 793}}, {L::Octave2, {540, 793}}, {L::Octave3, {582, 793}}, {L::Octave4, {624, 793}},
-        {L::Octave5, {665, 793}}, {L::KbHold, {790, 824}},
-        {L::Morph, SP(948, 590)}, {L::PatchSettings, SP(1673, 85)}, {L::GlobalPanel, SP(1673, 178)},
-        {L::Column1, SP(1325, 590)}, {L::Column2, SP(1432, 590)}, {L::Column3, SP(1540, 590)},
-        {L::Split1, {1451, 1022}}, {L::Split2, {2255, 1022}}, {L::Split3, {2848, 1022}}, {L::Split4, {3657, 1022}},
-    };
-    constexpr float varLedX[8] = {104, 212, 320, 428, 536, 644, 750, 858};
-    constexpr float pageLedY[5] = {348, 420, 492, 565, 638};
-    for (int k = 0; k < kPanelKnobs; ++k) {
-        v.push_back({static_cast<L>(static_cast<int>(L::KnobUpper1) + k), SP(kKnobX[k], 420)});
-        v.push_back({static_cast<L>(static_cast<int>(L::KnobLower1) + k), SP(kKnobX[k], 453)});
-    }
-    for (int i = 0; i < 8; ++i)
-        v.push_back({static_cast<L>(static_cast<int>(L::Var1) + i), SP(varLedX[i], 590)});
-    for (int i = 0; i < 5; ++i)
-        v.push_back({static_cast<L>(static_cast<int>(L::PageA) + i), SP(1634, pageLedY[i])});
-    return v;
-}
-
-// Text printed on the panel: white headings and blue second functions.
-struct LabelSpec {
-    const char* text;
-    juce::Point<float> c;
-    bool blue = false;
-    float size = 30.0f;
-};
-
-std::vector<LabelSpec> labels()
-{
-    // As printed on a production G2X; `blue` marks the second functions (Shift), printed lighter.
-    std::vector<LabelSpec> v = {
-        {"Master Level", {218, 118}}, {"Mic Level", {455, 118}}, {"-20 -12 0dB", {455, 262}, false, 24},
-        {"In 1 Level", {455, 352}, true, 24}, {"MIDI", {112, 306}}, {"Navigator", {275, 316}},
-        {"System", {660, 118}}, {"Patch", {810, 118}}, {"Store", {972, 118}},
-        {"Dump One", {648, 238}, true}, {"Dump CC", {810, 238}, true}, {"Store As...", {974, 238}, true},
-        {"Display Mode", {1186, 116}}, {"Sub Func.", {1153, 244}, true},
-        {"Perf.Mode", {1162, 298}, false, 22}, {"Perf.", {1195, 472}, true, 26}, {"Transfer", {1195, 496}, true, 26},
-        {"Del", {158, 531}, true}, {"Ins", {395, 531}, true}, {"Sort Mode", {275, 625}, true},
-        {"Load", {474, 472}, false, 26}, {"Patch", {474, 498}, false, 26},
-        {"Keyboard Assign", {814, 510}}, {"A", {622, 563}}, {"B", {760, 563}}, {"C", {896, 563}}, {"D", {1032, 563}},
-        {"Active Slots/Focus", {814, 727}, true}, {"KB Split", {1205, 563}}, {"Split Point", {1188, 687}, true},
-        {"Octave Shift", {584, 833}}, {"Global", {518, 952}, true}, {"KB Hold", {857, 824}}, {"Panic", {846, 952}, true},
-        {"Focus/Copy", {1041, 826}}, {"Assign/Paste", {1041, 952}, true}, {"Shift", {1215, 765}}, {"Clear", {1215, 952}, true},
-        {"Master Clock", SP(106, 74)}, {"Voice Mode", SP(289, 74)}, {"Arpeggiator", SP(601, 74)}, {"Vibrato", SP(913, 74)},
-        {"Glide", SP(1096, 74)}, {"Pitch Bend", SP(1317, 74)}, {"Patch Level", SP(1499, 74)},
-        {"VARIATIONS", SP(485, 566)}, {"Morph", SP(990, 591)}, {"Vari.Init", SP(986, 684), true},
-        {"Patch", SP(1714, 74)}, {"Settings", SP(1724, 93)}, {"Global", SP(1716, 172), true}, {"Panel", SP(1712, 190), true},
-        {"PARAMETER", SP(1708, 277)}, {"PAGES", SP(1680, 297)},
-        {"1", SP(1351, 591)}, {"2", SP(1459, 591)}, {"3", SP(1567, 591)},
-        {"Osc", SP(1776, 346)}, {"LFO", SP(1776, 419)}, {"Env", SP(1776, 491)},
-        {"Filter", SP(1781, 562)}, {"Effect", SP(1781, 636)},
-    };
-    const char* const sources[8] = {"Wheel", "Velocity", "Keyboard", "Aft.Touch", "G.Wh1/Sus.P", "Ctrl.Pedal", "Pitch Stick", "G.Wheel 2"};
-    for (int i = 0; i < 8; ++i) {
-        static const char* const digits[8] = {"1", "2", "3", "4", "5", "6", "7", "8"};
-        v.push_back({digits[i], SP(kVarX[i] + 23, 591)});
-        v.push_back({sources[i], SP(kVarX[i] + 1, 684), true, 26});
-    }
-    for (int i = 0; i < 5; ++i) {
-        static const char* const letters[5] = {"A", "B", "C", "D", "E"};
-        v.push_back({letters[i], SP(1634, kPageY[i][0] + 5)});
-    }
-    return v;
-}
-
-void drawButton(juce::Graphics& g, juce::Rectangle<float> r, Style style, bool down)
-{
-    const float corner = std::min(r.getWidth(), r.getHeight()) * 0.24f;
-    auto face = style == Style::Red ? kStore : style == Style::Light ? juce::Colour(0xffc6cacf) : kButton;
+    const float corner = (std::min)(r.getWidth(), r.getHeight()) * 0.24f;
+    auto face = style == PanelButtonStyle::Red ? kStore : style == PanelButtonStyle::Light ? juce::Colour(0xffc6cacf) : kButton;
     // Recessed bezel shadow
     g.setColour(juce::Colours::black.withAlpha(0.45f));
     g.fillRoundedRectangle(r.expanded(2.5f).translated(0.0f, 1.5f), corner + 1.5f);
@@ -190,8 +62,26 @@ void drawButton(juce::Graphics& g, juce::Rectangle<float> r, Style style, bool d
     const auto botCol = down ? face.darker(0.45f) : face.darker(0.18f);
     g.setGradientFill(juce::ColourGradient(topCol, r.getTopLeft(), botCol, r.getBottomLeft(), false));
     g.fillRoundedRectangle(r, corner);
-    g.setColour(down ? kLedOn.withAlpha(0.8f) : juce::Colours::white.withAlpha(style == Style::Light ? 0.35f : 0.14f));
+    g.setColour(down ? kLedOn.withAlpha(0.8f) : juce::Colours::white.withAlpha(style == PanelButtonStyle::Light ? 0.35f : 0.14f));
     g.drawRoundedRectangle(r.reduced(1.5f), corner, down ? 3.0f : 1.5f);
+
+    // Subtle engraved directional arrows on the four Navigator buttons (matching the real G2X caps)
+    if (id == PanelButton::NavUp || id == PanelButton::NavDown || id == PanelButton::NavLeft || id == PanelButton::NavRight) {
+        const auto c = r.getCentre();
+        const float s = (std::min)(r.getWidth(), r.getHeight()) * 0.22f;
+        juce::Path tri;
+        if (id == PanelButton::NavUp) {
+            tri.addTriangle(c.x, c.y - s, c.x - s * 1.15f, c.y + s * 0.75f, c.x + s * 1.15f, c.y + s * 0.75f);
+        } else if (id == PanelButton::NavDown) {
+            tri.addTriangle(c.x, c.y + s, c.x - s * 1.15f, c.y - s * 0.75f, c.x + s * 1.15f, c.y - s * 0.75f);
+        } else if (id == PanelButton::NavLeft) {
+            tri.addTriangle(c.x - s * 1.15f, c.y, c.x + s * 0.85f, c.y - s * 0.95f, c.x + s * 0.85f, c.y + s * 0.95f);
+        } else {
+            tri.addTriangle(c.x + s * 1.15f, c.y, c.x - s * 0.85f, c.y - s * 0.95f, c.x - s * 0.85f, c.y + s * 0.95f);
+        }
+        g.setColour(juce::Colours::white.withAlpha(down ? 0.85f : 0.48f));
+        g.fillPath(tri);
+    }
 }
 
 void drawLed(juce::Graphics& g, juce::Point<float> c, float level, float radius)
@@ -200,9 +90,9 @@ void drawLed(juce::Graphics& g, juce::Point<float> c, float level, float radius)
     if (lv > 0.05f) {
         // Warm crimson hardware LED bloom
         g.setColour(kLedOn.withAlpha(0.22f * lv));
-        g.fillEllipse(juce::Rectangle<float>(radius * 4.4f, radius * 4.4f).withCentre(c));
+        g.fillEllipse(juce::Rectangle<float>(radius * 4.2f, radius * 4.2f).withCentre(c));
         g.setColour(kLedOn.withAlpha(0.45f * lv));
-        g.fillEllipse(juce::Rectangle<float>(radius * 2.9f, radius * 2.9f).withCentre(c));
+        g.fillEllipse(juce::Rectangle<float>(radius * 2.7f, radius * 2.7f).withCentre(c));
     }
     g.setColour(kLedOff.interpolatedWith(kLedOn, lv));
     g.fillEllipse(juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c));
@@ -211,10 +101,10 @@ void drawLed(juce::Graphics& g, juce::Point<float> c, float level, float radius)
         g.fillEllipse(juce::Rectangle<float>(radius * 0.7f, radius * 0.7f).withCentre(c.translated(-radius * 0.25f, -radius * 0.25f)));
     }
     g.setColour(juce::Colours::black.withAlpha(0.55f));
-    g.drawEllipse(juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c), 1.5f);
+    g.drawEllipse(juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c), (std::max)(1.0f, radius * 0.14f));
 }
 
-// A hardware knurled pot or encoder cap with 3D bevel, grip ticks, and crisp pointer.
+// A hardware knurled pot or encoder cap with 3D bevel and crisp pointer.
 void drawCap(juce::Graphics& g, juce::Point<float> c, float radius, std::optional<float> angle)
 {
     auto r = juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c);
@@ -254,7 +144,7 @@ void drawDisplay(juce::Graphics& g, juce::Rectangle<float> bezel, juce::Rectangl
                                            juce::Colours::transparentBlack, lcd.getTopLeft().translated(0, lcd.getHeight() * 0.22f), false));
     g.fillRect(lcd.withHeight(lcd.getHeight() * 0.22f));
     if (d.width > 0 && d.height > 0 && d.pixels.size() >= static_cast<std::size_t>(d.width * d.height)) {
-        const float px = std::min(lcd.getWidth() / static_cast<float>(d.width), lcd.getHeight() / static_cast<float>(d.height));
+        const float px = (std::min)(lcd.getWidth() / static_cast<float>(d.width), lcd.getHeight() / static_cast<float>(d.height));
         const auto origin = lcd.getCentre() - juce::Point<float>(px * static_cast<float>(d.width), px * static_cast<float>(d.height)) / 2;
         g.setColour(kLcdInk);
         for (int y = 0; y < d.height; ++y)
@@ -263,16 +153,16 @@ void drawDisplay(juce::Graphics& g, juce::Rectangle<float> bezel, juce::Rectangl
                     g.fillRect(origin.x + static_cast<float>(x) * px, origin.y + static_cast<float>(y) * px, px * 0.88f, px * 0.88f);
     } else if (d.rows > 0 && d.columns > 0) {
         const float lineH = lcd.getHeight() / static_cast<float>(d.rows);
-        juce::Font font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), lineH * 0.82f, juce::Font::bold));
+        juce::Font font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), lineH * 0.80f, juce::Font::bold));
         // fit the columns
         const float charW = juce::GlyphArrangement::getStringWidth(font, "M");
-        if (charW * static_cast<float>(d.columns) > lcd.getWidth() * 0.96f)
-            font = font.withHorizontalScale(lcd.getWidth() * 0.96f / (charW * static_cast<float>(d.columns)));
+        if (charW * static_cast<float>(d.columns) > lcd.getWidth() * 0.94f)
+            font = font.withHorizontalScale(lcd.getWidth() * 0.94f / (charW * static_cast<float>(d.columns)));
         g.setFont(font);
         g.setColour(kLcdInk);
         for (int row = 0; row < d.rows && row < static_cast<int>(d.text.size()); ++row)
             g.drawText(juce::String(d.text[static_cast<std::size_t>(row)]),
-                       lcd.withY(lcd.getY() + lineH * static_cast<float>(row)).withHeight(lineH).reduced(lcd.getWidth() * 0.02f, 0),
+                       lcd.withY(lcd.getY() + lineH * static_cast<float>(row)).withHeight(lineH).reduced(lcd.getWidth() * 0.03f, 0),
                        juce::Justification::centredLeft, false);
     }
     // Subtle LCD glass sheen
@@ -286,7 +176,7 @@ void drawDisplay(juce::Graphics& g, juce::Rectangle<float> bezel, juce::Rectangl
 
 class LiveView::Panel : public juce::Component, public juce::SettableTooltipClient {
 public:
-    explicit Panel(LiveView& owner) : owner_(owner), buttons_(buttons()), leds_(leds()), labels_(labels()) {}
+    explicit Panel(LiveView& owner) : owner_(owner), layout_(makePanelLayout()) {}
 
     float masterLevel = 1.0f; // the knob where the host keeps it (EmulatorHost::masterLevel)
     float micLevel = 0.5f;    // the same for Mic Level (EmulatorHost::micLevel)
@@ -297,72 +187,98 @@ public:
     {
         const auto& s = owner_.snapshot_;
         g.addTransform(toScreen());
-        // Nord Red metallic chassis
-        g.setGradientFill(juce::ColourGradient(kBodyLight, 0.0f, 0.0f, kBodyDark, 0.0f, kPanelH, false));
-        g.fillRect(R(0, 0, kPanelW, kPanelH));
+
+        // Transparent outside the indigo surround so LiveView's single continuous Nord Red chassis shines through.
+        // Top-left Nord Modular G2X+ silkscreen on the upper red chassis lip (y=0..46):
+        g.setColour(juce::Colours::white.withAlpha(0.95f));
+        g.setFont(juce::FontOptions(32.0f, juce::Font::bold));
+        g.drawText("nord", juce::Rectangle<float>(28.0f, 6.0f, 118.0f, 34.0f), juce::Justification::centredLeft, false);
+        g.setColour(juce::Colour(0xff1b1d28));
+        g.setFont(juce::FontOptions(26.0f, juce::Font::bold));
+        g.drawText("MODULAR G2X+", juce::Rectangle<float>(120.0f, 8.0f, 320.0f, 32.0f), juce::Justification::centredLeft, false);
+
         // Deep matte slate-indigo control surround
+        const auto navy = toJuce(layout_.navyFrame);
         g.setColour(kNavy);
-        g.fillRoundedRectangle(R(20, 58, 3880, 990), 26);
+        g.fillRoundedRectangle(navy, 24.0f);
         g.setColour(juce::Colours::black.withAlpha(0.35f));
-        g.drawRoundedRectangle(R(20, 58, 3880, 990), 26, 4.0f);
-        // Anodized warm silver-grey control plates
-        g.setGradientFill(juce::ColourGradient(kPanel.brighter(0.06f), 0.0f, 58.0f, kPanel.darker(0.06f), 0.0f, 975.0f, false));
-        g.fillRoundedRectangle(R(68, 84, 1282, 975), 22);
-        g.fillRoundedRectangle(SR(10, 58, 1832, 700), 22);
+        g.drawRoundedRectangle(navy, 24.0f, 4.0f);
+
+        // Anodized warm silver-grey control plates (System & Sound, aligned top/bottom with crisp indigo seam)
+        const auto lp = toJuce(layout_.leftPlate);
+        const auto rp = toJuce(layout_.rightPlate);
+        g.setGradientFill(juce::ColourGradient(kPanel.brighter(0.06f), 0.0f, lp.getY(), kPanel.darker(0.06f), 0.0f, lp.getBottom(), false));
+        g.fillRoundedRectangle(lp, 20.0f);
+        g.fillRoundedRectangle(rp, 20.0f);
+
         // Subtle recessed section wells
         g.setColour(kInset);
-        for (auto r : {R(380, 92, 528, 332), R(538, 92, 1090, 478), R(538, 486, 1090, 745), R(1126, 272, 1265, 512),
-                       SR(58, 552, 1037, 698), SR(1268, 552, 1610, 698), SR(1615, 60, 1820, 135), SR(1615, 255, 1820, 700)})
-            g.fillRoundedRectangle(r, 18);
-        for (int k = 0; k < kPanelKnobs; ++k)
-            g.fillRoundedRectangle(SR(kKnobX[k] - 82, 255, kKnobX[k] + 82, 532), 36);
+        for (std::size_t i = 0; i < layout_.insetWells.size(); ++i)
+            g.fillRoundedRectangle(toJuce(layout_.insetWells[i]), i >= 8 ? 34.0f : 16.0f);
+
+        // Arpeggiator flanking silkscreen lines
         g.setColour(kText);
-        g.drawLine(sx(445), sy(74), sx(540), sy(74), 2.5f); // the Arpeggiator line
-        g.drawLine(sx(662), sy(74), sx(758), sy(74), 2.5f);
+        g.drawLine(layout_.arpRuleLines[0].x, layout_.arpRuleLines[0].y, layout_.arpRuleLines[1].x, layout_.arpRuleLines[1].y, 2.5f);
+        g.drawLine(layout_.arpRuleLines[2].x, layout_.arpRuleLines[2].y, layout_.arpRuleLines[3].x, layout_.arpRuleLines[3].y, 2.5f);
 
-        // Fine Clavia silkscreen along the bottom indigo border
-        g.setColour(juce::Colours::white.withAlpha(0.75f));
-        g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
-        g.drawText("MODULAR SYNTHESIZER  MADE IN SWEDEN BY CLAVIA",
-                   R(2620, 988, 3860, 1022), juce::Justification::centredRight, false);
-
-        for (const auto& l : labels_) {
+        // Panel silkscreen labels (honoring Left / Centre / Right alignment)
+        for (const auto& l : layout_.labels) {
             g.setColour(l.blue ? kSubText : kText);
             g.setFont(juce::FontOptions(l.size, juce::Font::bold));
-            g.drawText(l.text, juce::Rectangle<float>(400, l.size * 1.4f).withCentre(l.c), juce::Justification::centred, false);
+            const float boxW = 420.0f;
+            const float boxH = l.size * 1.35f;
+            juce::Rectangle<float> r;
+            juce::Justification just = juce::Justification::centred;
+            if (l.align == LabelAlign::Left) {
+                r = {l.anchor.x, l.anchor.y - boxH * 0.5f, boxW, boxH};
+                just = juce::Justification::centredLeft;
+            } else if (l.align == LabelAlign::Right) {
+                r = {l.anchor.x - boxW, l.anchor.y - boxH * 0.5f, boxW, boxH};
+                just = juce::Justification::centredRight;
+            } else {
+                r = juce::Rectangle<float>(boxW, boxH).withCentre(toJuce(l.anchor));
+            }
+            g.drawText(l.text, r, just, false);
         }
 
-        // displays
-        drawDisplay(g, R(576, 297, 1046, 461), R(597, 330, 1027, 430), s.displays[0], s.live);
-        for (int i = 0; i < 4; ++i)
-            drawDisplay(g, SR(28 + kLcdX[i], 95, 366 + kLcdX[i], 211), SR(43 + kLcdX[i], 116, 351 + kLcdX[i], 189),
-                        s.displays[static_cast<std::size_t>(i + 1)], s.live);
+        // Five 16x2 backlit LCD displays
+        for (std::size_t i = 0; i < layout_.lcds.size(); ++i)
+            drawDisplay(g, toJuce(layout_.lcds[i].bezel), toJuce(layout_.lcds[i].lcd), s.displays[i], s.live);
 
-        // knobs: dark collar with its LED segments, then the cap
+        // Eight endless assignable knobs: dark collar + 15-LED ring + cap
         for (int k = 0; k < kPanelKnobs; ++k) {
-            const auto c = SP(kKnobX[k], 338);
-            const float ring = 76 * kSnd, cap = 35 * kSnd;
+            const auto& kb = layout_.knobs[static_cast<std::size_t>(k)];
+            const auto c = toJuce(kb.center);
+            const float ring = kb.ringRadius, cap = kb.capRadius;
             g.setColour(kKnobRing);
             g.fillEllipse(juce::Rectangle<float>(ring * 2, ring * 2).withCentre(c));
             const auto& segs = s.rings[static_cast<std::size_t>(k)];
-            const int n = segs.empty() ? 25 : static_cast<int>(segs.size());
+            const int n = segs.empty() ? 15 : static_cast<int>(segs.size());
+            const float barW = n <= 16 ? 11.0f : 8.5f;
             for (int i = 0; i < n; ++i) {
                 const float a = juce::degreesToRadians(-150.0f + 300.0f * static_cast<float>(i) / static_cast<float>(n - 1));
-                const float level = segs.empty() ? 0.0f : segs[static_cast<std::size_t>(i)];
-                g.setColour(kSegment.interpolatedWith(kLedOn, std::clamp(level, 0.0f, 1.0f)));
-                g.drawLine({c.getPointOnCircumference(cap * 1.32f, a), c.getPointOnCircumference(ring * 0.9f, a)}, 9.0f);
+                const float level = segs.empty() ? 0.0f : std::clamp(segs[static_cast<std::size_t>(i)], 0.0f, 1.0f);
+                if (level > 0.1f) {
+                    g.setColour(kLedOn.withAlpha(0.28f * level));
+                    g.drawLine({c.getPointOnCircumference(cap * 1.32f, a), c.getPointOnCircumference(ring * 0.90f, a)}, barW * 1.8f);
+                }
+                g.setColour(kSegment.interpolatedWith(kLedOn, level));
+                g.drawLine({c.getPointOnCircumference(cap * 1.34f, a), c.getPointOnCircumference(ring * 0.88f, a)}, barW);
             }
             drawCap(g, c, cap, std::nullopt); // endless: no pointer
         }
-        const auto master = juce::degreesToRadians(-150.0f + 300.0f * masterLevel);
-        drawCap(g, {212, 183}, 50, master);
-        drawCap(g, {452, 183}, 50, juce::degreesToRadians(-150.0f + 300.0f * micLevel)); // the microphone preamp's gain
-        drawCap(g, {272, 790}, 100, std::nullopt);                  // the rotary dial
 
-        for (const auto& b : buttons_)
-            drawButton(g, b.r, b.style, pressed_ == b.id || held_.count(b.id) > 0 || (keyShift_ && b.id == PanelButton::Shift));
-        for (const auto& l : leds_)
-            drawLed(g, l.c, s.leds[static_cast<std::size_t>(l.id)], l.c.x > kSndX ? 9 * kSnd : 12);
+        // Master Level, Mic Level, and Rotary Dial
+        drawCap(g, toJuce(layout_.masterKnob.center), layout_.masterKnob.capRadius,
+                juce::degreesToRadians(-150.0f + 300.0f * masterLevel));
+        drawCap(g, toJuce(layout_.micKnob.center), layout_.micKnob.capRadius,
+                juce::degreesToRadians(-150.0f + 300.0f * micLevel));
+        drawCap(g, toJuce(layout_.dialKnob.center), layout_.dialKnob.capRadius, std::nullopt);
+
+        for (const auto& b : layout_.buttons)
+            drawButton(g, b.id, toJuce(b.r), b.style, pressed_ == b.id || held_.count(b.id) > 0 || (keyShift_ && b.id == PanelButton::Shift));
+        for (const auto& l : layout_.leds)
+            drawLed(g, toJuce(l.c), s.leds[static_cast<std::size_t>(l.id)], l.radius);
     }
 
     void mouseMove(const juce::MouseEvent& e) override
@@ -378,11 +294,21 @@ public:
         else if (masterAt(p))
             tip = "Master Level";
         else if (micAt(p))
-            // As on a G2: the knob is the XLR microphone input's gain and does nothing to the IN 1 jack
             tip = owner_.host_ != nullptr && owner_.host_->micInput()
                       ? "Mic Level (drag or scroll): In 1 is the microphone input, through its preamp - right-click for the IN 1 jack"
                       : "Mic Level: In 1 is the IN 1 jack, which this knob does not change - right-click to make In 1 the microphone input";
+        else if (hitTestLcd(layout_, {p.x, p.y}) == 0 && owner_.onOpenLibrary)
+            tip = "Main display - double-click to open the Patch Library";
         setTooltip(tip);
+    }
+
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+            return;
+        const auto p = toPanel(e.position);
+        if (hitTestLcd(layout_, {p.x, p.y}) == 0 && owner_.onOpenLibrary)
+            owner_.onOpenLibrary();
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -391,9 +317,6 @@ public:
         dragAccum_ = 0;
         lastDragY_ = e.position.y;
         if (const auto* b = buttonAt(p)) {
-            // A G2 is played with two buttons at once (Shift + Store, a Slot + the dial, Morph + a knob): Option-click
-            // holds a button down until it is clicked again; a click on Shift holds it for the next button; the
-            // computer's Shift key while clicking means Shift + that button.
             auto* h = owner_.host_;
             if (e.mods.isAltDown() || b->id == PanelButton::Shift) {
                 if (held_.erase(b->id) > 0) {
@@ -419,7 +342,6 @@ public:
                 h->panelButton(b->id, true);
             repaint();
         } else if (micAt(p) && e.mods.isPopupMenu()) {
-            // What In 1 is: on a G2, the IN 1 jack when something is plugged into it, else the XLR microphone input
             auto* h = owner_.host_;
             const bool mic = h != nullptr && h->micInput();
             juce::PopupMenu menu;
@@ -445,7 +367,7 @@ public:
         lastDragY_ = e.position.y;
         if (dragEncoder_ >= 0) {
             dragAccum_ += dy;
-            const int steps = static_cast<int>(dragAccum_ / 5.0f); // a step every 5 pixels
+            const int steps = static_cast<int>(dragAccum_ / 5.0f);
             if (steps != 0) {
                 dragAccum_ -= static_cast<float>(steps) * 5.0f;
                 turn(dragEncoder_, steps);
@@ -470,7 +392,6 @@ public:
             if (h != nullptr)
                 h->panelButton(*pressed_, false);
             pressed_.reset();
-            // Shift, held by the computer's key or by a single click on it, goes up after the button it shifted
             if (keyShift_ || stickyShift_) {
                 if (h != nullptr)
                     h->panelButton(PanelButton::Shift, false);
@@ -506,33 +427,36 @@ public:
         }
     }
 
-    static float aspect() { return kPanelW / kPanelH; }
+    float aspect() const { return layout_.width / layout_.height; }
 
 private:
     juce::AffineTransform toScreen() const
     {
-        return juce::AffineTransform::scale(static_cast<float>(getWidth()) / kPanelW, static_cast<float>(getHeight()) / kPanelH);
+        return juce::AffineTransform::scale(static_cast<float>(getWidth()) / layout_.width,
+                                            static_cast<float>(getHeight()) / layout_.height);
     }
     juce::Point<float> toPanel(juce::Point<float> p) const { return p.transformedBy(toScreen().inverted()); }
 
-    const ButtonSpec* buttonAt(juce::Point<float> p) const
+    const PanelButtonSpec* buttonAt(juce::Point<float> p) const
     {
-        for (const auto& b : buttons_)
-            if (b.r.expanded(6).contains(p))
+        for (const auto& b : layout_.buttons)
+            if (toJuce(b.r).expanded(6.0f).contains(p))
                 return &b;
         return nullptr;
     }
-    static int encoderAt(juce::Point<float> p)
+    int encoderAt(juce::Point<float> p) const
     {
-        for (int k = 0; k < kPanelKnobs; ++k)
-            if (p.getDistanceFrom(SP(kKnobX[k], 338)) < 76 * kSnd)
+        for (int k = 0; k < kPanelKnobs; ++k) {
+            const auto& kb = layout_.knobs[static_cast<std::size_t>(k)];
+            if (p.getDistanceFrom(toJuce(kb.center)) < kb.ringRadius)
                 return k;
-        if (p.getDistanceFrom({272, 790}) < 105)
+        }
+        if (p.getDistanceFrom(toJuce(layout_.dialKnob.center)) < layout_.dialKnob.ringRadius + 8.0f)
             return kPanelDial;
         return -1;
     }
-    static bool masterAt(juce::Point<float> p) { return p.getDistanceFrom({212, 183}) < 55; }
-    static bool micAt(juce::Point<float> p) { return p.getDistanceFrom({452, 183}) < 55; }
+    bool masterAt(juce::Point<float> p) const { return p.getDistanceFrom(toJuce(layout_.masterKnob.center)) < layout_.masterKnob.capRadius + 8.0f; }
+    bool micAt(juce::Point<float> p) const { return p.getDistanceFrom(toJuce(layout_.micKnob.center)) < layout_.micKnob.capRadius + 8.0f; }
 
     void turn(int encoder, int steps)
     {
@@ -541,13 +465,11 @@ private:
     }
 
     LiveView& owner_;
-    const std::vector<ButtonSpec> buttons_;
-    const std::vector<LedSpec> leds_;
-    const std::vector<LabelSpec> labels_;
+    const PanelLayout layout_;
     std::optional<PanelButton> pressed_;
-    std::set<PanelButton> held_;    // buttons held down (Option-click, or Shift clicked)
-    bool stickyShift_ = false;      // Shift was clicked: it goes up after the next button
-    bool keyShift_ = false;         // Shift is down for the computer's Shift key, for this press
+    std::set<PanelButton> held_;
+    bool stickyShift_ = false;
+    bool keyShift_ = false;
     int dragEncoder_ = -1;
     bool dragMaster_ = false, dragMic_ = false;
     float dragAccum_ = 0, lastDragY_ = 0, wheelAccum_ = 0;
@@ -564,32 +486,62 @@ public:
     void paint(juce::Graphics& g) override
     {
         const auto& s = owner_.snapshot_;
+        const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
         g.setColour(kCheek);
-        g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1), 8);
-        // the global wheels' box
+        g.fillRoundedRectangle(bounds, 7.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.drawRoundedRectangle(bounds, 7.0f, 1.2f);
+
+        // Global Modulation Wheel silver plate
         const auto box = globalBox();
-        g.setColour(kPanel.darker(0.08f));
-        g.fillRoundedRectangle(box, 6);
+        g.setGradientFill(juce::ColourGradient(kPanel.brighter(0.05f), box.getTopLeft(),
+                                               kPanel.darker(0.08f), box.getBottomLeft(), false));
+        g.fillRoundedRectangle(box, 5.0f);
+        const float hdrSize = std::clamp(box.getHeight() * 0.145f, 8.0f, 12.5f);
         g.setColour(kText);
-        g.setFont(juce::FontOptions(std::clamp(box.getHeight() * 0.13f, 8.0f, 13.0f), juce::Font::bold));
-        g.drawText("Global Modulation Wheel", box.withHeight(box.getHeight() * 0.22f), juce::Justification::centred);
-        for (int i = 1; i <= 2; ++i)
-            drawWheel(g, wheelArea(i), wheels_[static_cast<std::size_t>(i)], false,
+        g.setFont(juce::FontOptions(hdrSize, juce::Font::bold));
+        g.drawText("Global Modulation Wheel", box.withHeight(box.getHeight() * 0.25f).reduced(4.0f, 0.0f),
+                   juce::Justification::centred, false);
+
+        for (int i = 1; i <= 2; ++i) {
+            const auto slot = wheelArea(i);
+            drawWheel(g, slot, wheels_[static_cast<std::size_t>(i)], false,
                       s.leds[static_cast<std::size_t>(i == 1 ? PanelLed::GlobalWheel1 : PanelLed::GlobalWheel2)]);
-        // the pitch stick: a wooden block in a slot
+            g.setColour(kText);
+            g.setFont(juce::FontOptions(std::clamp(slot.getHeight() * 0.85f, 7.5f, 11.0f), juce::Font::bold));
+            g.drawText(juce::String(i), juce::Rectangle<float>(box.getX() + 2.0f, slot.getY() - 2.0f,
+                                                               slot.getX() - box.getX() - 5.0f, slot.getHeight() + 4.0f),
+                       juce::Justification::centredRight, false);
+        }
+
+        const float lblH = std::clamp(lower().getHeight() * 0.14f, 10.0f, 15.0f);
+        const float lblFont = std::clamp(lblH * 0.82f, 8.0f, 11.5f);
+        const float lblY = lower().getBottom() - lblH;
+
+        // Wooden Pitch Stick in recessed dark slot
         const auto stick = stickArea();
         g.setColour(kBezel);
-        g.fillRoundedRectangle(stick.expanded(3), 3);
-        const float w = stick.getWidth() * 0.45f;
+        g.fillRoundedRectangle(stick.expanded(3.0f), 3.0f);
+        const float w = stick.getWidth() * 0.44f;
         const auto block = juce::Rectangle<float>(w, stick.getHeight())
-                               .withCentre({stick.getCentreX() + pitch_ * (stick.getWidth() - w) / 2, stick.getCentreY()});
-        g.setGradientFill(juce::ColourGradient(kWood.brighter(0.35f), block.getTopLeft(), kWood.darker(0.2f), block.getBottomLeft(), false));
-        g.fillRoundedRectangle(block, 3);
+                               .withCentre({stick.getCentreX() + pitch_ * (stick.getWidth() - w) * 0.5f, stick.getCentreY()});
+        g.setGradientFill(juce::ColourGradient(kWood.brighter(0.35f), block.getTopLeft(), kWood.darker(0.22f), block.getBottomLeft(), false));
+        g.fillRoundedRectangle(block, 3.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        g.drawRoundedRectangle(block.reduced(0.5f), 2.5f, 0.8f);
         g.setColour(juce::Colours::white.withAlpha(0.85f));
-        g.setFont(juce::FontOptions(std::clamp(stick.getHeight() * 0.55f, 8.0f, 12.0f), juce::Font::bold));
-        g.drawText("Pitch Stick", stick.translated(0, stick.getHeight() + 3).expanded(30, 0), juce::Justification::centredTop);
-        // the mod wheel
-        drawWheel(g, wheelArea(0), wheels_[0], true, s.leds[static_cast<std::size_t>(PanelLed::ModWheel)]);
+        g.setFont(juce::FontOptions(lblFont, juce::Font::bold));
+        g.drawText("Pitch Stick", juce::Rectangle<float>(lower().getX(), lblY, lower().getWidth() * 0.60f, lblH),
+                   juce::Justification::centred, false);
+
+        // Standing stone Mod Wheel + aligned label
+        const auto mod = wheelArea(0);
+        drawWheel(g, mod, wheels_[0], true, s.leds[static_cast<std::size_t>(PanelLed::ModWheel)]);
+        g.setColour(juce::Colours::white.withAlpha(0.85f));
+        g.setFont(juce::FontOptions(lblFont, juce::Font::bold));
+        g.drawText("Mod Wheel", juce::Rectangle<float>(lower().getX() + lower().getWidth() * 0.58f, lblY,
+                                                       lower().getWidth() * 0.42f, lblH),
+                   juce::Justification::centred, false);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -612,7 +564,7 @@ public:
             const auto s = wheelArea(0);
             setWheel(0, std::clamp((s.getBottom() - e.position.y) / s.getHeight(), 0.0f, 1.0f));
         } else if (dragging_ > 0) {
-            const auto s = wheelArea(dragging_); // lying across: right is up
+            const auto s = wheelArea(dragging_);
             setWheel(dragging_, std::clamp((e.position.x - s.getX()) / s.getWidth(), 0.0f, 1.0f));
         }
     }
@@ -620,7 +572,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override
     {
         if (dragging_ == -1)
-            setPitch(0.0f); // the stick springs back
+            setPitch(0.0f);
         dragging_ = -2;
     }
 
@@ -638,58 +590,83 @@ public:
         setTooltip(tip);
     }
 
+    void syncExternalMidi(const LiveMidiSnapshot& s)
+    {
+        bool changed = false;
+        if (dragging_ != -1 && s.pitchBendGen != lastPitchGen_) {
+            lastPitchGen_ = s.pitchBendGen;
+            pitch_ = std::clamp(s.pitchBend, -1.0f, 1.0f);
+            changed = true;
+        }
+        if (dragging_ != 0 && s.modWheelGen != lastModGen_) {
+            lastModGen_ = s.modWheelGen;
+            wheels_[0] = std::clamp(s.modWheel, 0.0f, 1.0f);
+            changed = true;
+        }
+        if (changed)
+            repaint();
+    }
+
 private:
     juce::Rectangle<float> globalBox() const
     {
-        auto r = getLocalBounds().toFloat().reduced(8);
-        return r.removeFromTop(r.getHeight() * 0.42f);
+        auto r = getLocalBounds().toFloat().reduced(7.0f);
+        return r.removeFromTop(r.getHeight() * 0.43f);
     }
     juce::Rectangle<float> lower() const
     {
-        auto r = getLocalBounds().toFloat().reduced(8);
-        r.removeFromTop(r.getHeight() * 0.42f + 8);
+        auto r = getLocalBounds().toFloat().reduced(7.0f);
+        r.removeFromTop(r.getHeight() * 0.43f + 6.0f);
         return r;
     }
     juce::Rectangle<float> stickArea() const
     {
         auto l = lower();
-        auto left = l.removeFromLeft(l.getWidth() * 0.62f);
-        return left.withSizeKeepingCentre(left.getWidth() * 0.8f, std::clamp(left.getHeight() * 0.16f, 10.0f, 20.0f))
-            .translated(0, -left.getHeight() * 0.12f);
+        const float lblH = std::clamp(l.getHeight() * 0.14f, 10.0f, 15.0f);
+        l.removeFromBottom(lblH + 3.0f);
+        auto left = l.removeFromLeft(l.getWidth() * 0.60f);
+        return left.withSizeKeepingCentre(left.getWidth() * 0.80f, std::clamp(left.getHeight() * 0.22f, 10.0f, 20.0f));
     }
     // 0 the mod wheel (standing), 1-2 the global wheels (lying across)
     juce::Rectangle<float> wheelArea(int i) const
     {
         if (i == 0) {
             auto l = lower();
-            auto right = l.removeFromRight(l.getWidth() * 0.38f);
-            return right.withSizeKeepingCentre(std::clamp(right.getWidth() * 0.45f, 10.0f, 22.0f), right.getHeight() * 0.86f);
+            const float lblH = std::clamp(l.getHeight() * 0.14f, 10.0f, 15.0f);
+            l.removeFromBottom(lblH + 4.0f);
+            auto right = l.removeFromRight(l.getWidth() * 0.40f);
+            return right.withSizeKeepingCentre(std::clamp(right.getWidth() * 0.34f, 10.0f, 20.0f), right.getHeight() * 0.88f);
         }
         auto b = globalBox();
-        b.removeFromTop(b.getHeight() * 0.24f);
-        const float rowH = b.getHeight() / 2;
+        b.removeFromTop(b.getHeight() * 0.27f);
+        b.removeFromLeft(18.0f);
+        b.removeFromRight(8.0f);
+        const float rowH = b.getHeight() * 0.5f;
         auto row = b.withY(b.getY() + rowH * static_cast<float>(i - 1)).withHeight(rowH);
-        return row.withSizeKeepingCentre(row.getWidth() * 0.8f, std::clamp(rowH * 0.42f, 8.0f, 18.0f));
+        return row.withSizeKeepingCentre(row.getWidth() * 0.94f, std::clamp(rowH * 0.48f, 8.0f, 16.0f));
     }
 
     static void drawWheel(juce::Graphics& g, juce::Rectangle<float> slot, float value, bool standing, float led)
     {
         g.setColour(kBezel);
-        g.fillRoundedRectangle(slot.expanded(3), 4);
-        // the stone wheel shows a ridge where it is turned to
+        g.fillRoundedRectangle(slot.expanded(2.5f), 4.0f);
         g.setGradientFill(juce::ColourGradient(kStone.brighter(0.2f), slot.getTopLeft(), kStone.darker(0.35f),
                                                standing ? slot.getTopRight() : slot.getBottomLeft(), false));
-        g.fillRoundedRectangle(slot, std::min(slot.getWidth(), slot.getHeight()) * 0.5f);
+        g.fillRoundedRectangle(slot, (std::min)(slot.getWidth(), slot.getHeight()) * 0.5f);
         const auto mark = standing ? juce::Point<float>(slot.getCentreX(), slot.getBottom() - value * slot.getHeight())
                                    : juce::Point<float>(slot.getX() + value * slot.getWidth(), slot.getCentreY());
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.setColour(juce::Colours::black.withAlpha(0.38f));
         if (standing)
-            g.drawLine(slot.getX() + 2, mark.y, slot.getRight() - 2, mark.y, 2.0f);
+            g.drawLine(slot.getX() + 2.0f, mark.y, slot.getRight() - 2.0f, mark.y, 2.0f);
         else
-            g.drawLine(mark.x, slot.getY() + 2, mark.x, slot.getBottom() - 2, 2.0f);
-        // the green LED in the middle of the wheel
-        const float d = std::min(slot.getWidth(), slot.getHeight()) * 0.42f;
-        g.setColour(kLedOff.interpolatedWith(kGreen, std::clamp(led, 0.0f, 1.0f)));
+            g.drawLine(mark.x, slot.getY() + 2.0f, mark.x, slot.getBottom() - 2.0f, 2.0f);
+        const float lv = std::clamp(led, 0.0f, 1.0f);
+        const float d = (std::min)(slot.getWidth(), slot.getHeight()) * 0.42f;
+        if (lv > 0.05f) {
+            g.setColour(kGreen.withAlpha(0.32f * lv));
+            g.fillEllipse(juce::Rectangle<float>(d * 2.4f, d * 2.4f).withCentre(slot.getCentre()));
+        }
+        g.setColour(kLedOff.interpolatedWith(kGreen, lv));
         g.fillEllipse(juce::Rectangle<float>(d, d).withCentre(slot.getCentre()));
     }
 
@@ -697,8 +674,8 @@ private:
     {
         pitch_ = v;
         if (owner_.snapshot_.live && owner_.host_ != nullptr) {
-            owner_.host_->panelAnalog(PanelAnalog::PitchStick, (v + 1) / 2); // the panel's own stick
-        } else { // MIDI pitch bend into the G2's MIDI IN
+            owner_.host_->panelAnalog(PanelAnalog::PitchStick, (v + 1) / 2);
+        } else {
             const int bend = std::clamp(static_cast<int>(8192 + v * 8191), 0, 16383);
             owner_.midi({0xE0, static_cast<std::uint8_t>(bend & 0x7f), static_cast<std::uint8_t>(bend >> 7)});
         }
@@ -710,7 +687,7 @@ private:
         wheels_[static_cast<std::size_t>(i)] = v;
         if (owner_.snapshot_.live && owner_.host_ != nullptr)
             owner_.host_->panelAnalog(i == 0 ? PanelAnalog::ModWheel : i == 1 ? PanelAnalog::GlobalWheel1 : PanelAnalog::GlobalWheel2, v);
-        else if (i == 0) // the mod wheel as MIDI CC 1
+        else if (i == 0)
             owner_.midi({0xB0, 1, static_cast<std::uint8_t>(std::lround(v * 127))});
         repaint();
     }
@@ -718,7 +695,9 @@ private:
     LiveView& owner_;
     float pitch_ = 0.0f;
     std::array<float, 3> wheels_{};
-    int dragging_ = -2; // -1 the stick, 0 the mod wheel, 1-2 the global wheels
+    int dragging_ = -2;
+    std::uint64_t lastPitchGen_ = 0;
+    std::uint64_t lastModGen_ = 0;
 };
 
 // ---- Keyboard: 61 keys, C1-C6 ----------------------------------------------------------------------------------
@@ -737,9 +716,14 @@ public:
         setWantsKeyboardFocus(true);
     }
 
+    void setMidiState(const LiveMidiSnapshot& s)
+    {
+        midi_ = s;
+        repaint();
+    }
+
     bool keyPressed(const juce::KeyPress& key) override
     {
-        // Z / X: the computer keyboard's octave (as in most soft synths)
         if (!key.getModifiers().isAnyModifierKeyDown() && (key.getTextCharacter() == 'z' || key.getTextCharacter() == 'x')) {
             octave_ = std::clamp(octave_ + (key.getTextCharacter() == 'x' ? 1 : -1), 3, 7);
             setKeyPressBaseOctave(octave_);
@@ -748,37 +732,121 @@ public:
         return MidiKeyboardComponent::keyPressed(key);
     }
 
-    void drawWhiteNote(int, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour,
-                       juce::Colour) override
+    void paint(juce::Graphics& g) override
     {
-        auto key = area.reduced(0.8f, 0.0f);
-        const auto topC = isDown ? juce::Colour(0xffebd7d9) : juce::Colour(0xfffaf8f3);
-        const auto botC = isDown ? juce::Colour(0xffdfc2c6) : juce::Colour(0xffe9e5dc);
+        MidiKeyboardComponent::paint(g);
+
+        // Red Fatar felt strip along the top edge of the keybed (matching both G2X hardware and EigenGoom)
+        g.setColour(kFelt);
+        g.fillRect(0.0f, 0.0f, static_cast<float>(getWidth()), 2.5f);
+
+        // Out-of-range active note edge chevrons when an external controller plays below C1 (36) or above C6 (96)
+        const float badgeH = std::clamp(static_cast<float>(getHeight()) * 0.22f, 16.0f, 24.0f);
+        const float badgeY = (static_cast<float>(getHeight()) - badgeH) * 0.5f;
+        auto drawEdgeBadge = [&](bool rightSide) {
+            const float bw = 18.0f;
+            const float bx = rightSide ? static_cast<float>(getWidth()) - bw - 3.0f : 3.0f;
+            const juce::Rectangle<float> r(bx, badgeY, bw, badgeH);
+            g.setColour(juce::Colour(0xd80c0d11));
+            g.fillRoundedRectangle(r, 4.0f);
+            g.setColour(kAmber.withAlpha(0.9f));
+            g.drawRoundedRectangle(r, 4.0f, 1.0f);
+            const auto c = r.getCentre();
+            juce::Path arrow;
+            const float s = 4.0f;
+            if (rightSide)
+                arrow.addTriangle(c.x + s, c.y, c.x - s * 0.8f, c.y - s, c.x - s * 0.8f, c.y + s);
+            else
+                arrow.addTriangle(c.x - s, c.y, c.x + s * 0.8f, c.y - s, c.x + s * 0.8f, c.y + s);
+            g.fillPath(arrow);
+        };
+        if (midi_.activeBelow(36))
+            drawEdgeBadge(false);
+        if (midi_.activeAbove(96))
+            drawEdgeBadge(true);
+    }
+
+    void drawWhiteNote(int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver,
+                       juce::Colour, juce::Colour) override
+    {
+        const LiveKeyState ks = (midiNoteNumber >= 0 && midiNoteNumber < 128)
+                                    ? midi_.keys[static_cast<std::size_t>(midiNoteNumber)]
+                                    : LiveKeyState{};
+        const bool held = ks.held || isDown;
+        const bool sustained = !held && ks.sustained;
+        const bool active = held || sustained;
+        const float vel = (ks.held || ks.sustained) ? ks.velocity : (isDown ? 0.8f : 0.0f);
+        const float pressure = active ? midi_.effectivePressure(midiNoteNumber) : 0.0f;
+
+        auto key = area.reduced(0.6f, 0.0f);
+        const auto topC = held ? juce::Colour(0xffefeae2) : juce::Colour(0xfffaf8f3);
+        const auto botC = held ? juce::Colour(0xffe6dfd4) : juce::Colour(0xffe9e5dc);
         g.setGradientFill(juce::ColourGradient(topC, key.getTopLeft(), botC, key.getBottomLeft(), false));
-        g.fillRoundedRectangle(key.withTrimmedTop(-6), 3.5f);
-        // Subtle shadow under the red chassis lip at top of keybed
-        g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(isDown ? 0.28f : 0.16f), key.getTopLeft(),
-                                               juce::Colours::transparentBlack, key.getTopLeft().translated(0, 10.0f), false));
-        g.fillRect(key.withHeight(10.0f));
-        if (isOver && !isDown) {
+        g.fillRoundedRectangle(key.withTrimmedTop(-6.0f), 3.0f);
+
+        // Shadow cast by the red chassis overhang at top of keybed
+        g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(held ? 0.28f : 0.18f), key.getTopLeft(),
+                                               juce::Colours::transparentBlack, key.getTopLeft().translated(0, 11.0f), false));
+        g.fillRect(key.withHeight(11.0f));
+
+        // EigenGoom-style warm amber velocity & pressure fill: lower third = velocity, pressure grows fill up the key
+        if (active) {
+            const auto fill = computeKeyFill(false, held, sustained, vel, pressure);
+            const float fillH = (std::max)(4.0f, key.getHeight() * fill.heightFraction);
+            const juce::Rectangle<float> fillRect(key.getX(), key.getBottom() - fillH, key.getWidth(), fillH);
+            g.setGradientFill(juce::ColourGradient(toJuce(fill.top), fillRect.getTopLeft(),
+                                                   toJuce(fill.bottom), fillRect.getBottomLeft(), false));
+            g.fillRoundedRectangle(fillRect, 2.5f);
+            if (pressure > 0.02f) {
+                g.setColour(juce::Colour(0xfffff2c2).withAlpha(0.45f + 0.50f * pressure));
+                g.drawLine(fillRect.getX() + 1.0f, fillRect.getY() + 0.7f,
+                           fillRect.getRight() - 1.0f, fillRect.getY() + 0.7f, 1.4f);
+            }
+            if (sustained) {
+                const float dot = (std::min)(5.0f, key.getWidth() * 0.28f);
+                g.setColour(kMint.withAlpha(0.92f));
+                g.fillEllipse(juce::Rectangle<float>(dot, dot).withCentre({key.getCentreX(), key.getBottom() - 21.0f}));
+            }
+        } else if (isOver) {
             g.setColour(kBody.withAlpha(0.06f));
             g.fillRect(key);
         }
+
+        // Crisp key divider & bottom ivory bevel
         g.setColour(juce::Colours::black.withAlpha(0.32f));
-        g.drawLine(area.getRight(), area.getY(), area.getRight(), area.getBottom(), 1.0f);
-        // Bottom ivory lip highlight
+        g.drawLine(area.getRight() - 0.5f, area.getY(), area.getRight() - 0.5f, area.getBottom(), 1.0f);
         g.setColour(juce::Colours::black.withAlpha(0.18f));
         g.fillRect(key.withTop(key.getBottom() - 2.5f));
+
+        // Subtle octave C labels (C1-C6) at bottom of white C keys
+        if (midiNoteNumber % 12 == 0) {
+            const float labelH = std::clamp(key.getWidth() * 0.42f, 7.0f, 10.0f);
+            g.setColour(kText.withAlpha(active ? 0.85f : 0.55f));
+            g.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), labelH, juce::Font::bold));
+            g.drawText("C" + juce::String(midiNoteNumber / 12 - 1),
+                       juce::Rectangle<float>(key.getX(), key.getBottom() - labelH - 3.5f, key.getWidth(), labelH + 1.0f),
+                       juce::Justification::centred, false);
+        }
     }
 
-    void drawBlackNote(int, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour) override
+    void drawBlackNote(int midiNoteNumber, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver,
+                       juce::Colour) override
     {
+        const LiveKeyState ks = (midiNoteNumber >= 0 && midiNoteNumber < 128)
+                                    ? midi_.keys[static_cast<std::size_t>(midiNoteNumber)]
+                                    : LiveKeyState{};
+        const bool held = ks.held || isDown;
+        const bool sustained = !held && ks.sustained;
+        const bool active = held || sustained;
+        const float vel = (ks.held || ks.sustained) ? ks.velocity : (isDown ? 0.8f : 0.0f);
+        const float pressure = active ? midi_.effectivePressure(midiNoteNumber) : 0.0f;
+
         g.setColour(juce::Colours::black.withAlpha(0.42f));
         g.fillRoundedRectangle(area.translated(1.5f, 2.5f), 2.5f);
-        g.setGradientFill(juce::ColourGradient(isDown ? juce::Colour(0xff3c181e) : juce::Colour(0xff2a2b30), area.getTopLeft(),
+        g.setGradientFill(juce::ColourGradient(held ? juce::Colour(0xff232428) : juce::Colour(0xff2a2b30), area.getTopLeft(),
                                                juce::Colour(0xff0b0c0e), area.getBottomLeft(), false));
         g.fillRoundedRectangle(area, 2.5f);
-        if (!isDown) {
+        if (!active) {
             // Glossy Fatar black-key top facet
             const auto facet = area.reduced(area.getWidth() * 0.16f, 0.0f)
                                    .withTrimmedBottom(area.getHeight() * 0.11f)
@@ -786,11 +854,31 @@ public:
             g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(isOver ? 0.26f : 0.18f), facet.getTopLeft(),
                                                    juce::Colours::white.withAlpha(0.03f), facet.getBottomLeft(), false));
             g.fillRoundedRectangle(facet, 1.5f);
+        } else {
+            const auto fill = computeKeyFill(true, held, sustained, vel, pressure);
+            const float fillH = (std::max)(4.0f, area.getHeight() * fill.heightFraction);
+            const juce::Rectangle<float> fillRect(area.getX(), area.getBottom() - fillH, area.getWidth(), fillH);
+            g.setGradientFill(juce::ColourGradient(toJuce(fill.top), fillRect.getTopLeft(),
+                                                   toJuce(fill.bottom), fillRect.getBottomLeft(), false));
+            g.fillRoundedRectangle(fillRect, 2.2f);
+            if (pressure > 0.02f) {
+                g.setColour(juce::Colour(0xffffdf90).withAlpha(0.55f + 0.45f * pressure));
+                g.drawLine(fillRect.getX() + 1.0f, fillRect.getY() + 0.7f,
+                           fillRect.getRight() - 1.0f, fillRect.getY() + 0.7f, 1.4f);
+            }
+            if (sustained) {
+                const float dot = (std::min)(4.5f, area.getWidth() * 0.34f);
+                g.setColour(kMint.withAlpha(0.92f));
+                g.fillEllipse(juce::Rectangle<float>(dot, dot).withCentre({area.getCentreX(), area.getBottom() - 6.0f}));
+            }
         }
+        g.setColour(juce::Colours::white.withAlpha(active ? 0.45f : 0.14f));
+        g.drawRoundedRectangle(area.reduced(0.4f), 2.5f, 0.8f);
     }
 
 private:
     int octave_ = 5; // A on the computer keyboard plays C4 (middle C)
+    LiveMidiSnapshot midi_;
 };
 
 // ---- LiveView ----------------------------------------------------------------------------------------------------
@@ -804,7 +892,9 @@ LiveView::LiveView(EmulatorHost* host) : host_(host)
     addAndMakeVisible(*controllers_);
     addAndMakeVisible(*keyboard_);
     keyState_.addListener(this);
-    startTimerHz(30);
+    if (host_ != nullptr)
+        timerCallback();
+    startTimerHz(60);
 }
 
 LiveView::~LiveView()
@@ -827,72 +917,205 @@ void LiveView::focusKeyboard()
 void LiveView::visibilityChanged()
 {
     if (isVisible())
-        startTimerHz(30);
+        startTimerHz(60);
     else
-        stopTimer(); // no polling while the patch is edited
+        stopTimer();
 }
 
 void LiveView::paint(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff16181c));
-    // Nord Red chassis wrapping the panel, left cheek, and 61-key Fatar keybed
-    const auto full = panel_->getBounds().getUnion(controllers_->getBounds()).getUnion(keyboard_->getBounds()).expanded(8, 6);
-    g.setColour(juce::Colours::black.withAlpha(0.45f));
-    g.fillRoundedRectangle(full.toFloat().translated(0.0f, 3.0f), 10.0f);
-    g.setGradientFill(juce::ColourGradient(kBodyLight, full.toFloat().getTopLeft(),
-                                           kBodyDark, full.toFloat().getBottomLeft(), false));
-    g.fillRoundedRectangle(full.toFloat(), 9.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.14f));
-    g.drawRoundedRectangle(full.toFloat().reduced(0.5f), 9.0f, 1.0f);
 
-    // Iconic "nord MODULAR G2X+" badge on the right red deck above the keybed
-    const auto kb = keyboard_->getBounds();
-    const float badgeH = std::clamp(static_cast<float>(kb.getY() - panel_->getBottom()), 14.0f, 26.0f);
-    if (badgeH >= 12.0f) {
-        const auto badgeR = juce::Rectangle<float>(static_cast<float>(kb.getRight() - 210),
-                                                   static_cast<float>(kb.getY()) - badgeH - 1.0f, 200.0f, badgeH);
-        g.setColour(juce::Colours::white.withAlpha(0.95f));
-        g.setFont(juce::FontOptions(badgeH * 0.85f, juce::Font::bold));
-        g.drawText("nord", badgeR.withWidth(68.0f), juce::Justification::centredRight, false);
-        g.setColour(juce::Colour(0xff1e202c));
-        g.setFont(juce::FontOptions(badgeH * 0.88f, juce::Font::bold));
-        g.drawText("G2X+", badgeR.withTrimmedLeft(74.0f), juce::Justification::centredLeft, false);
+    const auto deck = layoutLiveDeck(static_cast<float>(getWidth()), static_cast<float>(getHeight()), panel_->aspect());
+    const auto full = toJuce(deck.chassis);
+
+    // One seamless Nord Red chassis wrapping the panel, red deck strip, left cheek, and 61-key Fatar keybed
+    g.setColour(juce::Colours::black.withAlpha(0.48f));
+    g.fillRoundedRectangle(full.translated(0.0f, 3.0f), 10.0f);
+    g.setGradientFill(juce::ColourGradient(kBodyLight, full.getTopLeft(), kBodyDark, full.getBottomLeft(), false));
+    g.fillRoundedRectangle(full, 9.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.15f));
+    g.drawRoundedRectangle(full.reduced(0.5f), 9.0f, 1.0f);
+
+    // Recessed dark keybed well framing the 61-key keyboard cleanly inside the red chassis
+    g.setColour(juce::Colour(0xff14151a));
+    g.fillRoundedRectangle(toJuce(deck.keyboard).expanded(2.0f, 1.5f), 2.5f);
+
+    // Four hardware quick-split LEDs (E3|F3, B3|C4, E4|F4, B4|C5) on the red deck strip directly over their key cracks
+    const float ledR = std::clamp(deck.deckStrip.h * 0.21f, 3.0f, 5.5f);
+    constexpr PanelLed splitIds[4] = {PanelLed::Split1, PanelLed::Split2, PanelLed::Split3, PanelLed::Split4};
+    for (int i = 0; i < 4; ++i) {
+        const auto c = toJuce(deck.splitLeds[static_cast<std::size_t>(i)]);
+        drawLed(g, c, snapshot_.leds[static_cast<std::size_t>(splitIds[i])], ledR);
+        // Tiny downward tick pointing cleanly to the exact E|F or B|C key crack
+        g.setColour(juce::Colours::white.withAlpha(0.55f));
+        g.drawLine(c.x, c.y + ledR + 1.5f, c.x, deck.keyboard.y - 1.5f, 1.0f);
+    }
+
+    // Crisp Clavia silkscreen on the right of the red deck strip, strictly clear of all four Split LEDs
+    const auto brand = toJuce(deck.deckBrand);
+    if (brand.getWidth() >= 120.0f && brand.getHeight() >= 10.0f) {
+        const float fontH = std::clamp(brand.getHeight() * 0.56f, 8.0f, 12.5f);
+        g.setColour(juce::Colours::white.withAlpha(0.84f));
+        g.setFont(juce::FontOptions(fontH, juce::Font::bold));
+        g.drawText("MODULAR SYNTHESIZER   MADE IN SWEDEN BY CLAVIA", brand, juce::Justification::centredRight, false);
+    }
+
+    // Live key-related MIDI expression telemetry pill on the left of the red deck strip (EigenGoom style)
+    const auto hud = toJuce(deck.deckMidiHud);
+    const bool anyKeys = midi_.anyActive();
+    const float peakVel = midi_.peakVelocity();
+    const float peakAT = midi_.peakPressure();
+    const bool polyAT = midi_.polyPressureActive();
+    const bool showRel = releaseFlash_ > 0.02f && midi_.lastReleaseNote >= 0;
+    const bool showSus = midi_.sustain;
+    const bool showPb = std::abs(midi_.pitchBend) > 0.01f;
+    const bool showMw = midi_.modWheel > 0.01f;
+    if ((anyKeys || peakAT > 0.01f || showRel || showSus || showPb || showMw) && hud.getWidth() >= 76.0f && hud.getHeight() >= 12.0f) {
+        const float pillH = std::clamp(hud.getHeight() * 0.88f, 13.0f, 20.0f);
+        const float fontH = std::clamp(pillH * 0.60f, 8.5f, 11.5f);
+        const juce::Font font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), fontH, juce::Font::bold));
+
+        struct HudItem {
+            juce::String text;
+            juce::Colour textColour;
+            juce::Colour glyphColour;
+            float glyphW = 0.0f; // >0: dot (<=5.5) or pressure capsule bar (>5.5)
+            bool isBar = false;
+        };
+        std::vector<HudItem> items;
+        if (anyKeys || peakAT > 0.01f) {
+            items.push_back({
+                "VEL " + juce::String(static_cast<int>(std::lround(peakVel * 127.0f))),
+                kAmber.withAlpha(0.60f + 0.40f * peakVel),
+                kAmber.withAlpha(0.35f + 0.65f * peakVel),
+                5.0f, false
+            });
+        }
+        if (peakAT > 0.01f) {
+            items.push_back({
+                juce::String(polyAT ? "PAT " : "AT ") + juce::String(static_cast<int>(std::lround(peakAT * 100.0f))) + "%",
+                juce::Colour(0xfff0f2f5),
+                kAmber,
+                5.0f + peakAT * 10.0f, true
+            });
+        }
+        if (showRel) {
+            const float a = std::clamp(releaseFlash_, 0.0f, 1.0f);
+            items.push_back({
+                "REL " + juce::String(static_cast<int>(std::lround(midi_.lastReleaseVelocity * 127.0f))),
+                kRose.withAlpha(0.35f + 0.65f * a),
+                kRose.withAlpha(0.35f + 0.65f * a),
+                4.5f, false
+            });
+        }
+        if (showSus)
+            items.push_back({"SUS", kMint, kMint, 4.5f, false});
+        if (showPb) {
+            const int pct = static_cast<int>(std::lround(midi_.pitchBend * 100.0f));
+            items.push_back({
+                "PB " + juce::String(pct > 0 ? "+" : "") + juce::String(pct) + "%",
+                juce::Colour(0xffe4e6eb), kAmber.withAlpha(0.85f), 0.0f, false
+            });
+        }
+        if (showMw) {
+            items.push_back({
+                "MW " + juce::String(static_cast<int>(std::lround(midi_.modWheel * 100.0f))) + "%",
+                juce::Colour(0xffe4e6eb), kGreen.withAlpha(0.85f), 0.0f, false
+            });
+        }
+
+        const float padX = 8.0f, itemGap = 9.0f, glyphGap = 4.0f;
+        float contentW = 0.0f;
+        std::vector<float> textWs;
+        textWs.reserve(items.size());
+        for (const auto& it : items) {
+            const float tw = std::ceil(juce::GlyphArrangement::getStringWidth(font, it.text));
+            textWs.push_back(tw);
+            const float w = (it.glyphW > 0.0f ? it.glyphW + glyphGap : 0.0f) + tw;
+            if (contentW > 0.0f)
+                contentW += itemGap;
+            contentW += w;
+        }
+        const float pillW = (std::min)(hud.getWidth(), contentW + 2.0f * padX);
+        const juce::Rectangle<float> pill(hud.getX(), hud.getCentreY() - pillH * 0.5f, pillW, pillH);
+
+        g.setColour(juce::Colour(0xd40b0c10));
+        g.fillRoundedRectangle(pill, pillH * 0.5f);
+        g.setColour(kAmber.withAlpha(0.45f + 0.45f * (std::max)(peakVel, peakAT)));
+        g.drawRoundedRectangle(pill.reduced(0.5f), pillH * 0.5f, 1.0f);
+
+        g.saveState();
+        g.reduceClipRegion(pill.reduced(3.0f, 0.0f).toNearestInt());
+        g.setFont(font);
+        float x = pill.getX() + padX;
+        const float cy = pill.getCentreY();
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const auto& it = items[i];
+            if (it.glyphW > 0.0f) {
+                g.setColour(it.glyphColour);
+                if (it.isBar)
+                    g.fillRoundedRectangle(x, cy - 2.5f, it.glyphW, 5.0f, 2.5f);
+                else
+                    g.fillEllipse(juce::Rectangle<float>(it.glyphW, it.glyphW).withCentre({x + it.glyphW * 0.5f, cy}));
+                x += it.glyphW + glyphGap;
+            }
+            g.setColour(it.textColour);
+            g.drawText(it.text, juce::Rectangle<float>(x, pill.getY(), textWs[i] + 2.0f, pillH),
+                       juce::Justification::centredLeft, false);
+            x += textWs[i] + itemGap;
+        }
+        g.restoreState();
     }
 }
 
 void LiveView::resized()
 {
-    auto r = getLocalBounds().reduced(8);
-    // the panel keeps its proportions; the keyboard gets what is left (at most a fifth of the width)
-    const int bottomH = std::clamp(r.getWidth() / 6, 120, std::max(120, r.getHeight() / 2));
-    int panelH = std::min(static_cast<int>(static_cast<float>(r.getWidth()) / Panel::aspect()), r.getHeight() - bottomH);
-    panelH = std::max(panelH, 100);
-    const int panelW = static_cast<int>(static_cast<float>(panelH) * Panel::aspect());
-    auto top = r.removeFromTop(panelH);
-    panel_->setBounds(top.withSizeKeepingCentre(panelW, panelH));
-    // the cheek and the keyboard right below the panel, in the red body
-    const int h = std::min(r.getHeight(), bottomH);
-    auto bottom = r.removeFromTop(h).withSizeKeepingCentre(panelW, h).reduced(6, 0).withTrimmedBottom(6);
-    controllers_->setBounds(bottom.removeFromLeft(std::max(120, bottom.getHeight())));
-    keyboard_->setBounds(bottom);
-    keyboard_->setKeyWidth(static_cast<float>(bottom.getWidth()) / 36.0f); // 36 white keys
+    const auto deck = layoutLiveDeck(static_cast<float>(getWidth()), static_cast<float>(getHeight()), panel_->aspect());
+    panel_->setBounds(toJuce(deck.panel).toNearestInt());
+    controllers_->setBounds(toJuce(deck.controllers).toNearestInt());
+    const auto kbBounds = toJuce(deck.keyboard).toNearestInt();
+    keyboard_->setBounds(kbBounds);
+    keyboard_->setKeyWidth(static_cast<float>(kbBounds.getWidth()) / 36.0f); // 36 white keys (C1-C6)
 }
 
 void LiveView::timerCallback()
 {
     const auto s = host_ != nullptr ? host_->panel() : PanelSnapshot{};
     if (host_ != nullptr && !panel_->draggingMaster() && std::abs(panel_->masterLevel - host_->masterLevel()) > 1e-4f) {
-        panel_->masterLevel = host_->masterLevel(); // the knob where it was left (kept with the project)
+        panel_->masterLevel = host_->masterLevel();
         panel_->repaint();
     }
     if (host_ != nullptr && !panel_->draggingMic() && std::abs(panel_->micLevel - host_->micLevel()) > 1e-4f) {
         panel_->micLevel = host_->micLevel();
         panel_->repaint();
     }
-    const bool changed = s.live != snapshot_.live || s.generation != snapshot_.generation;
+    const bool panelChanged = s.live != snapshot_.live || s.generation != snapshot_.generation;
     snapshot_ = s;
-    if (changed)
+    if (panelChanged) {
         panel_->repaint();
+        controllers_->repaint(); // updates the three green wheel LEDs
+        repaint();               // updates the four Split LEDs on the red deck strip
+    }
+
+    const auto m = host_ != nullptr ? host_->liveMidi() : LiveMidiSnapshot{};
+    const bool midiChanged = m.generation != midi_.generation;
+    bool hudChanged = midiChanged;
+    if (m.releaseGen != lastReleaseGen_) {
+        lastReleaseGen_ = m.releaseGen;
+        releaseFlash_ = 1.0f;
+        hudChanged = true;
+    } else if (releaseFlash_ > 0.0f) {
+        releaseFlash_ = (std::max)(0.0f, releaseFlash_ - 1.0f / 72.0f); // ~1.2 s fade at 60 Hz
+        hudChanged = true;
+    }
+    if (midiChanged) {
+        midi_ = m;
+        keyboard_->setMidiState(midi_);
+        controllers_->syncExternalMidi(midi_);
+    }
+    if (hudChanged && !panelChanged)
+        repaint();
 }
 
 void LiveView::midi(std::initializer_list<std::uint8_t> bytes)
@@ -905,7 +1128,6 @@ void LiveView::midi(std::initializer_list<std::uint8_t> bytes)
 
 void LiveView::handleNoteOn(juce::MidiKeyboardState*, int channel, int note, float velocity)
 {
-    // the emulated panel's own keyboard (the OS applies focus, octave shift, KB Hold and split), else MIDI
     if (host_ != nullptr && snapshot_.live && host_->panelKey(note, true, velocity))
         return;
     midi({static_cast<std::uint8_t>(0x90 | ((channel - 1) & 15)), static_cast<std::uint8_t>(note),

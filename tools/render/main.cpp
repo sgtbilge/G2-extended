@@ -167,12 +167,36 @@ int renderUi(const juce::File& in, const juce::File& out)
 }
 
 // The Live view with a made-up panel state (the G2 OS draws the real one), to review the drawing.
-int renderLive(const juce::File& out, bool live)
+int renderLive(const juce::File& out, bool live, bool demoMidi = false)
 {
     struct DemoHost : g2ui::EmulatorHost {
         bool on = true;
+        bool midiDemo = false;
         bool emulatorAvailable() const override { return true; }
         bool emulatorRunning() const override { return on; }
+        g2ui::LiveMidiSnapshot liveMidi() const override
+        {
+            if (!on || !midiDemo)
+                return {};
+            g2ui::LiveMidiTracker tr;
+            auto s3 = [&](std::uint8_t a, std::uint8_t b, std::uint8_t c) {
+                const std::uint8_t m[3] = {a, b, c};
+                tr.processRaw(m, 3);
+            };
+            s3(0xB0, 64, 127);       // sustain pedal down
+            s3(0x90, 48, 88);        // C2 pressed then released -> sustained
+            s3(0x80, 48, 76);        // release velocity 76
+            s3(0x90, 60, 102);       // C4 held, strong PolyAT
+            s3(0xA0, 60, 108);
+            s3(0x90, 64, 52);        // E4 held, soft velocity, no PolyAT
+            s3(0x90, 67, 118);       // G4 held, medium PolyAT
+            s3(0xA0, 67, 58);
+            s3(0x90, 70, 112);       // Bb4 black key held, full PolyAT
+            s3(0xA0, 70, 127);
+            s3(0xE0, 0x00, 0x58);    // Pitch bend +37%
+            s3(0xB0, 1, 82);         // Mod wheel 65%
+            return tr.snapshot();
+        }
         g2ui::PanelSnapshot panel() const override
         {
             g2ui::PanelSnapshot s;
@@ -197,6 +221,7 @@ int renderLive(const juce::File& out, bool live)
         }
     } host;
     host.on = live;
+    host.midiDemo = demoMidi;
     g2ui::LiveView view(&host);
     view.setSize(1400, 700);
     view.setHost(&host); // takes the snapshot
@@ -500,7 +525,7 @@ int main(int argc, char* argv[])
             return renderUi(juce::File::getCurrentWorkingDirectory().getChildFile(args[1]),
                             juce::File::getCurrentWorkingDirectory().getChildFile(args[2]));
         if (args.size() >= 2 && args[0] == "live")
-            return renderLive(juce::File::getCurrentWorkingDirectory().getChildFile(args[1]), !args.contains("--off"));
+            return renderLive(juce::File::getCurrentWorkingDirectory().getChildFile(args[1]), !args.contains("--off"), args.contains("--midi"));
         if (args.size() == 3 && args[0] == "patch")
             return renderPatch(juce::File::getCurrentWorkingDirectory().getChildFile(args[1]),
                                juce::File::getCurrentWorkingDirectory().getChildFile(args[2]));

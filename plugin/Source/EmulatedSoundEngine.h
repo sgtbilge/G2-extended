@@ -59,7 +59,7 @@ public:
     std::vector<std::uint8_t> flashSnapshot() const { return runner_->machine().memorySnapshot(); }
     // 96 kHz frames the audio thread asked for that the machine had not produced yet (heard as dropouts).
     std::uint64_t framesMissing() const { return runner_->stats().framesMissing; }
-    // Blocks the machine did not have all the frames for, since it first kept up with the host (any thread).
+    // Recent audible blocks the machine did not have all the frames for (any thread); clears after clean playback or reset.
     std::uint64_t dropouts() const;
     // The buffer: how much audio the machine keeps ready beyond the host's next block (AudioIo.h). On the message
     // thread, also while it plays: latencySamples() changes with it.
@@ -124,8 +124,7 @@ private:
 
     g2io::Buffer buffer_ = g2io::kDefaultBuffer;
     bool expansion_ = false;
-    std::atomic<bool> playing_{false};          // the machine had a whole block ready once: dropouts count from there
-    std::atomic<std::uint64_t> shortBefore_{0}; // the runner's short reads until then
+    g2io::DropoutTracker dropouts_;
     std::atomic<bool> mixOut34_{false};
     std::atomic<float> in1Gain_{1.0f}; // the microphone preamp's gain while In 1 is the microphone, else 1
 

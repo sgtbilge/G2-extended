@@ -334,6 +334,8 @@ void G2EditorProcessor::applyBuffer()
     if (const auto chosen = chosenBuffer(); engine.buffer() != chosen) {
         engine.setBuffer(chosen);
         setLatencySamples(engine.latencySamples()); // the host compensates the new latency
+        dropoutsShown_ = 0;
+        synth_.sendChangeMessage();
     }
 }
 
@@ -488,6 +490,7 @@ juce::String G2EditorProcessor::startEmulator(const juce::File& firmware)
     emulatedLocal_ = false;
     emulatorWanted_ = true;
     dropoutsShown_ = 0;
+    liveMidi_.clear();
     setLatencySamples(engine->latencySamples());
     setEmulated(std::move(engine));
     // A new instance that started from the stand-alone app's memory keeps it in the project from now on, so that the
@@ -507,6 +510,7 @@ void G2EditorProcessor::applySynthSettings() {}
 #if G2FRESH_EMULATOR
 void G2EditorProcessor::emulatorMidi(std::span<const std::uint8_t> bytes)
 {
+    liveMidi_.processRaw(bytes.data(), bytes.size());
     // The machine's MIDI queue is thread-safe; emulated_ changes only on this thread.
     if (emulated_ != nullptr)
         static_cast<EmulatedSoundEngine&>(*emulated_).machine().midiIn(bytes);
@@ -671,7 +675,9 @@ bool G2EditorProcessor::panelKey(int midiNote, bool down, float velocity)
     const int key = midiNote - 36;
     if (emulated_ == nullptr || key < 0 || key > 60)
         return false;
-    static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelKey(key, down, std::clamp(static_cast<int>(std::lround(velocity * 127)), 1, 127));
+    const int vel = std::clamp(static_cast<int>(std::lround(velocity * 127)), 1, 127);
+    liveMidi_.noteEvent(midiNote, down, vel, false);
+    static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelKey(key, down, vel);
     return true;
 }
 #endif
@@ -757,6 +763,10 @@ bool G2EditorProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 
 void G2EditorProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    for (const auto meta : midi) {
+        const auto m = meta.getMessage();
+        liveMidi_.processRaw(m.getRawData(), static_cast<std::size_t>(m.getRawDataSize()));
+    }
     midiOut_.process(midi); // the track's MIDI to the G2's MIDI IN
 #if G2FRESH_EMULATOR
     if (emulated_ != nullptr) { // the editor's synth is the emulated G2: it plays

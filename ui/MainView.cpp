@@ -246,6 +246,7 @@ MainView::MainView(PatchDocument& doc, bool standalone)
     }
     init1_.setConnectedEdges(juce::Button::ConnectedOnRight);
     init2_.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    live_.onOpenLibrary = [this] { showLibrary(); };
     addChildComponent(live_);
     vaPort_.setScrollBarsShown(true, true);
     fxPort_.setScrollBarsShown(true, true);

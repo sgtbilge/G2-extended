@@ -90,6 +90,7 @@ public:
     void panelEncoder(int encoder, int steps) override;
     void panelAnalog(g2ui::PanelAnalog control, float value) override;
     bool panelKey(int midiNote, bool down, float velocity) override;
+    g2ui::LiveMidiSnapshot liveMidi() const override { return liveMidi_.snapshot(); }
 #endif
 
 private:
@@ -160,6 +161,7 @@ private:
     double sampleRate_ = 0.0;
     int blockSize_ = 512;
     g2ui::SynthSync synth_{document_}; // the G2 connection outlives the editor window
+    g2ui::LiveMidiTracker liveMidi_;   // lock-free live MIDI key/expression state for LiveView
     juce::SpinLock stateLock_;
     std::vector<std::uint8_t> stateBytes_; // the patch as a .pch2, for the host
     std::shared_ptr<int> alive_ = std::make_shared<int>(0); // guards deferred state loads

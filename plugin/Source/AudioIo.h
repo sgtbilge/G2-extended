@@ -25,7 +25,10 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -104,5 +107,88 @@ inline float micGain(float level)
 {
     return std::pow(10.0f, kMicGainDb * std::clamp(level, 0.0f, 1.0f) / 20.0f);
 }
+
+// Tracks audible audio dropouts for the status bar, ignoring inaudible short reads (boot, silence, idle JIT pauses),
+// re-arming cleanly across buffer/device changes, and clearing automatically after sustained clean playback.
+// Thread-safe and lock-free: record() runs on the audio thread; count() and reset() may be called from any thread.
+class DropoutTracker {
+public:
+    static constexpr float kAudiblePeak = 1e-4f;       // -80 dBFS in signal units
+    static constexpr double kSignalHoldSec = 0.10;     // keep treating a total gap as audible for 100 ms after sound
+    static constexpr double kWarmupCleanSec = 0.25;    // clean full blocks required to arm after start/prepare/buffer change
+    static constexpr double kClearAfterCleanSec = 10.0; // uninterrupted clean audio before clearing the warning
+
+    void record(std::size_t requested, std::size_t got, float signalPeak, double framesPerSecond)
+    {
+        const auto epoch = resetEpoch_.load(std::memory_order_acquire);
+        if (epoch != localEpoch_) {
+            localEpoch_ = epoch;
+            armed_ = false;
+            warmupFrames_ = 0;
+            signalHoldFrames_ = 0;
+            cleanFrames_ = 0;
+            count_.store(0, std::memory_order_relaxed);
+            seenEpoch_.store(epoch, std::memory_order_release);
+        }
+        if (requested == 0 || framesPerSecond <= 0.0)
+            return;
+
+        const auto holdLimit = static_cast<std::uint64_t>(std::llround(kSignalHoldSec * framesPerSecond));
+        const bool hasSignal = signalPeak >= kAudiblePeak;
+        const bool audible = hasSignal || signalHoldFrames_ > 0;
+        if (hasSignal)
+            signalHoldFrames_ = holdLimit;
+        else
+            signalHoldFrames_ = signalHoldFrames_ > requested ? signalHoldFrames_ - requested : 0;
+
+        if (!armed_) {
+            if (got >= requested) {
+                warmupFrames_ += requested;
+                if (warmupFrames_ >= static_cast<std::uint64_t>(std::llround(kWarmupCleanSec * framesPerSecond)))
+                    armed_ = true;
+            } else {
+                warmupFrames_ = 0;
+            }
+            return;
+        }
+
+        if (got < requested) {
+            if (audible) {
+                count_.fetch_add(1, std::memory_order_relaxed);
+                cleanFrames_ = 0;
+            }
+            return;
+        }
+
+        if (count_.load(std::memory_order_relaxed) > 0) {
+            cleanFrames_ += requested;
+            if (cleanFrames_ >= static_cast<std::uint64_t>(std::llround(kClearAfterCleanSec * framesPerSecond))) {
+                count_.store(0, std::memory_order_relaxed);
+                cleanFrames_ = 0;
+            }
+        }
+    }
+
+    std::uint64_t count() const
+    {
+        if (resetEpoch_.load(std::memory_order_acquire) != seenEpoch_.load(std::memory_order_acquire))
+            return 0;
+        return count_.load(std::memory_order_acquire);
+    }
+
+    void reset() { resetEpoch_.fetch_add(1, std::memory_order_release); }
+
+private:
+    std::atomic<std::uint64_t> count_{0};
+    std::atomic<std::uint64_t> resetEpoch_{0};
+    std::atomic<std::uint64_t> seenEpoch_{0};
+
+    // Audio-thread state.
+    std::uint64_t localEpoch_ = 0;
+    bool armed_ = false;
+    std::uint64_t warmupFrames_ = 0;
+    std::uint64_t signalHoldFrames_ = 0;
+    std::uint64_t cleanFrames_ = 0;
+};
 
 } // namespace g2io
