@@ -44,6 +44,65 @@ if(NOT _jit_regs_src MATCHES "G2FRESH: empty std::array")
   file(WRITE ${_jit_regs} "${_jit_regs_patched}")
 endif()
 
+# Edits a fetched file: every "from" text is replaced by the "to" text after it. Once per file (an edited one has the
+# word G2FRESH in it); configure fails if an anchor is missing (a new pin).
+function(g2_patch_file _file)
+  file(READ ${_file} _src)
+  if(_src MATCHES "G2FRESH")
+    return()
+  endif()
+  string(REPLACE "\r\n" "\n" _src "${_src}")  # git on Windows may check the library out with CRLF; the texts have LF
+  math(EXPR _last "${ARGC} - 1")
+  foreach(_i RANGE 1 ${_last} 2)
+    math(EXPR _j "${_i} + 1")
+    set(_from "${ARGV${_i}}")
+    set(_to "${ARGV${_j}}")
+    string(FIND "${_src}" "${_from}" _pos)
+    if(_pos EQUAL -1)
+      message(FATAL_ERROR "g2_patch_file: anchor not found in ${_file}: ${_from}")
+    endif()
+    string(REPLACE "${_from}" "${_to}" _src "${_src}")
+  endforeach()
+  file(WRITE ${_file} "${_src}")
+endfunction()
+
+# A speed-up (G2FRESH) that changes nothing the DSP computes (re/notes/g2-hardware-and-emulation.md 3.9.7): the G2's
+# OS moves every slot of the DSPs' serial audio with line transfers between the ESAI's data registers and X or Y
+# memory, and the library's DMA took each word of them through its general path (address space, peripheral range,
+# external bus and address mode, all over again), the largest single cost of a light patch. Such a line now goes in
+# one piece (DmaChannel::execEsaiLine, g2emu/dsp56300/dmaEsaiLine.inl, which says when); every other transfer takes the
+# library's path as before. Dma::m_esaiLines turns it off and counts it, for the test that compares the two
+# (tests/test_dsp_dma.cpp).
+g2_patch_file(${dsp56300_SOURCE_DIR}/source/dsp56kEmu/dma.h
+  "		bool execTransfer();
+"
+  "		bool execTransfer();
+		bool execEsaiLine(bool& _blockEnd);	// G2FRESH: emu/g2emu/dsp56300/dmaEsaiLine.inl
+"
+  "		void removeTriggerTarget(const DmaChannel* _channel);
+
+	private:
+"
+  "		void removeTriggerTarget(const DmaChannel* _channel);
+
+		// G2FRESH: the direct path for lines between an ESAI and memory: whether it is used, and the lines it moved
+		struct EsaiLines { bool enabled = true; uint64_t moved = 0; } m_esaiLines;
+
+	private:
+")
+g2_patch_file(${dsp56300_SOURCE_DIR}/source/dsp56kEmu/dma.cpp
+  "	bool DmaChannel::execTransfer()
+	{
+"
+  "#include \"dmaEsaiLine.inl\"  // G2FRESH: emu/g2emu/dsp56300
+
+	bool DmaChannel::execTransfer()
+	{
+		if(bool blockEnd; execEsaiLine(blockEnd))	// G2FRESH
+			return blockEnd;
+
+")
+
 if(NOT TARGET dsp56kEmu)
   # Only the libraries: the emulator, its base and asmjit (not its tests or tools).
   set(ASMJIT_STATIC TRUE)
@@ -55,6 +114,7 @@ if(NOT TARGET dsp56kEmu)
     add_subdirectory(${dsp56300_SOURCE_DIR}/source/vtuneSdk ${dsp56300_BINARY_DIR}/vtuneSdk EXCLUDE_FROM_ALL)
   endif()
   add_subdirectory(${dsp56300_SOURCE_DIR}/source/dsp56kEmu ${dsp56300_BINARY_DIR}/dsp56kEmu EXCLUDE_FROM_ALL)
+  target_include_directories(dsp56kEmu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/g2emu/dsp56300)  # G2FRESH: dmaEsaiLine.inl
   # g2emu goes into the plugin, a shared library
   foreach(_t asmjit dsp56kBase dsp56kEmu vtuneSdk)
     if(TARGET ${_t})
@@ -127,25 +187,7 @@ configure_file(${gm_cfcpu_h_SOURCE_DIR}/cfCpu.h ${_cf_dir}/cfCpu.h COPYONLY)
 # * the dispatch through a table of plain function pointers, and specialised handlers (operand size and address
 #   mode as template arguments) for the most frequent instructions, with the address decoding and memory access
 #   helpers inlined: g2emu/coldfire/cfFast*.
-# Edits the copies above; configure fails if an anchor is missing (a new pin).
-function(g2_patch_file _file)
-  file(READ ${_file} _src)
-  if(_src MATCHES "G2FRESH")
-    return()
-  endif()
-  math(EXPR _last "${ARGC} - 1")
-  foreach(_i RANGE 1 ${_last} 2)
-    math(EXPR _j "${_i} + 1")
-    set(_from "${ARGV${_i}}")
-    set(_to "${ARGV${_j}}")
-    string(FIND "${_src}" "${_from}" _pos)
-    if(_pos EQUAL -1)
-      message(FATAL_ERROR "g2_patch_file: anchor not found in ${_file}: ${_from}")
-    endif()
-    string(REPLACE "${_from}" "${_to}" _src "${_src}")
-  endforeach()
-  file(WRITE ${_file} "${_src}")
-endfunction()
+# Edits the copies above with g2_patch_file.
 g2_patch_file(${_cf_dir}/cfCpu.h
   "#include <functional>"
   "#include <functional>
