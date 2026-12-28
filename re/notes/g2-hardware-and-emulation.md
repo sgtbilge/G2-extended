@@ -1594,6 +1594,44 @@ DSPs now wait more often, and the ColdFire rings them awake, is a guess. Nothing
 WAV and instruction counts at `threads = 0` for seven bench-pack patches on four and on eight DSPs. Not measured: an
 M1, real time beside a DAW, Windows, Linux.
 
+**2026-12-28, later: the ColdFire's frequent instructions in a chain** (same M5). The interpreter took 80-88 % of the
+ColdFire thread's busy time, about 17 host cycles and 87 host instructions per emulated one: not the instructions but
+what surrounds them (the PC, SR, cycle and instruction counts loaded and stored each time, the checks for interrupts,
+trace, stop and wait states, the call and return). The frequent instructions now run in a chain
+(`emu/g2emu/coldfire/cfFast.inl`): handlers that end in a tail call of the next one and pass the PC, the condition codes
+(as the last result plus X, V, C) and the counts along in registers. A handler does only what touches nothing but
+registers and the SDRAM window and cannot fault; anything else (the bus, a fault, SR, a division, interrupts) it leaves,
+before changing anything, to the core's own `step()`. 98 % of the instructions of B01 and 94 % of B13 on eight DSPs run
+in the chain. The opcode is read from memory each time, so code that is rewritten needs no care (no cache). It replaces
+the earlier table of function pointers and its specialised handlers.
+
+ColdFire alone (`G2EMU_TIMING`, threads 0): B01 242 -> **562 M instructions/s**, B13 223 -> **417 M/s** (its OS uses the
+host ports more). Without guaranteed tail calls (MSVC, GCC before 15) a loop calls the handlers: in a replay of the
+recorded bus traffic of B01 that gives 340 M/s against 253 before and 630 with tail calls. x real time as above, median
+of 5 alternated runs (3 for threads 0 and 1), load average 3.4-5.3 (**not quiet**), so provisional:
+
+| Patch, DSPs, DSP threads | before | after | busy ColdFire thread, s per emulated s |
+|---|---|---|---|
+| B01 (light), four, 2 | 4.02 | 5.88 (**+46 %**) | 0.23 -> 0.11 |
+| B13 (heavy), four, 2 | 3.58 | 3.58 (0) | 0.14 -> 0.09 |
+| B01, eight, 3 | 3.72 | 3.80 (+2 %) | 0.23 -> 0.13 |
+| B13, eight, 3 | 2.28 | 2.29 (0) | 0.14 -> 0.09 |
+| B01, four, 1 | 3.35 | 3.31 (-1 %) | 0.25 -> 0.12 |
+| B01, four, 0 | 1.67 | 2.29 (**+37 %**) | |
+| B13, four, 0 | 1.25 | 1.42 (**+14 %**) | |
+
+In real time (`--realtime`, B01, two DSP threads, 10 s, load 3-4) the gain is less work, not a sure gain in speed: 22 %
+fewer host cycles in 3 runs of each; the speed of the Runner's 1 ms chunks was 2.3-3.2 x after against 2.7-2.8 x
+before, no frame missing either way.
+
+The DSP threads limit every setting now, the light patch with two of them included. The guess above about waking them is
+not confirmed: in a profile of the version before, the ColdFire's thread was never seen in the call that wakes a sleeper;
+the DSP threads spun in their waits. Nothing the machine computes changed: same WAV and counters at `threads = 0` for
+seven bench-pack patches on four and on eight DSPs; and the recorded bus traffic of a whole run (boot, upload, chord: 530
+M instructions) replays with the same accesses, values and cycle counts throughout. With DSP threads the links lose more
+frames than before while the OS boots and takes an upload (484-1273 against 202-597 after the boot), none while a patch
+plays. Not measured: an M1, real time beside a DAW, Windows, Linux.
+
 The first version's speed (2026-10-10 morning, before the work above; other programs kept the machine busy, load
 about 10, threads at priority 31):
 
