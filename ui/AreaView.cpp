@@ -473,22 +473,13 @@ void AreaView::paintOverlay(juce::Graphics& g)
     paintHoverHud(g);
 }
 
-void AreaView::paintHoverHud(juce::Graphics& g)
+std::optional<AreaView::Hud> AreaView::hud() const
 {
     juce::String text;
     juce::Point<int> anchor = drag_ != Drag::None ? dragPos_ : hoverPos_;
     if (drag_ == Drag::Cable && cableFrom_) {
-        if (const auto target = jackAt(dragPos_)) {
-            if (const auto tc = jackCentre(*target)) {
-                g.setColour(juce::Colour(0xffe63244).withAlpha(0.35f));
-                g.fillEllipse(tc->x - 10.0f, tc->y - 10.0f, 20.0f, 20.0f);
-                g.setColour(juce::Colour(0xffff6a78));
-                g.drawEllipse(tc->x - 8.5f, tc->y - 8.5f, 17.0f, 17.0f, 1.8f);
-            }
-            text = jackName(*cableFrom_) + "  ->  " + jackName(*target);
-        } else {
-            text = jackName(*cableFrom_) + "  ->  ...";
-        }
+        const auto target = jackAt(dragPos_);
+        text = jackName(*cableFrom_) + "  ->  " + (target ? jackName(*target) : juce::String("..."));
     } else if (drag_ == Drag::Value && dragHit_.module && dragHit_.element) {
         text = describe(dragHit_);
     } else if (drag_ == Drag::None && hoverValid_ && hover_.module && hover_.element
@@ -496,7 +487,7 @@ void AreaView::paintHoverHud(juce::Graphics& g)
         text = describe(hover_);
     }
     if (text.isEmpty())
-        return;
+        return std::nullopt;
     const juce::Font f(juce::FontOptions(11.5f, juce::Font::bold));
     const int tw = juce::GlyphArrangement::getStringWidthInt(f, text);
     const int pw = tw + 16, ph = 20;
@@ -506,8 +497,26 @@ void AreaView::paintHoverHud(juce::Graphics& g)
         x = std::max(6, anchor.x - pw - 12);
     if (y < 6)
         y = anchor.y + 18;
-    const auto pill = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
-                                             static_cast<float>(pw), static_cast<float>(ph));
+    return Hud{text, f, {x, y, pw, ph}};
+}
+
+void AreaView::paintHoverHud(juce::Graphics& g)
+{
+    // The snap ring on the jack a dragged cable would drop on.
+    if (drag_ == Drag::Cable && cableFrom_)
+        if (const auto target = jackAt(dragPos_))
+            if (const auto tc = jackCentre(*target)) {
+                g.setColour(juce::Colour(0xffe63244).withAlpha(0.35f));
+                g.fillEllipse(tc->x - 10.0f, tc->y - 10.0f, 20.0f, 20.0f);
+                g.setColour(juce::Colour(0xffff6a78));
+                g.drawEllipse(tc->x - 8.5f, tc->y - 8.5f, 17.0f, 17.0f, 1.8f);
+            }
+    const auto h = hud();
+    if (!h)
+        return;
+    // Painted by a drag or an animation too: the next mouse move must clear it from here.
+    hudBounds_ = hudDirtyRect(hudBounds_, hudPaintExtent(paintRect(h->pill)));
+    const auto pill = h->pill.toFloat();
     g.setColour(juce::Colours::black.withAlpha(0.45f));
     g.fillRoundedRectangle(pill.translated(0.0f, 1.5f), 5.0f);
     g.setColour(juce::Colour(0xeb161920));
@@ -515,8 +524,8 @@ void AreaView::paintHoverHud(juce::Graphics& g)
     g.setColour(juce::Colour(0xff4a5162));
     g.drawRoundedRectangle(pill.reduced(0.5f), 5.0f, 1.0f);
     g.setColour(juce::Colour(0xfff0f3f8));
-    g.setFont(f);
-    g.drawText(text, pill.reduced(8.0f, 0.0f), juce::Justification::centredLeft, false);
+    g.setFont(h->font);
+    g.drawText(h->text, pill.reduced(8.0f, 0.0f), juce::Justification::centredLeft, false);
 }
 
 void AreaView::setHintMode(HintMode mode)
@@ -976,13 +985,23 @@ void AreaView::setHover(const Hit& h)
         modules_->repaint(juceRect(r));
 }
 
+void AreaView::repaintHud()
+{
+    // Nothing else on the overlay follows the mouse while no button is down.
+    const auto h = hud();
+    const auto now = h ? hudPaintExtent(paintRect(h->pill)) : PaintRect{};
+    if (const auto dirty = hudDirtyRect(hudBounds_, now); !dirty.empty())
+        overlay_->repaint(juceRect(dirty));
+    hudBounds_ = now;
+}
+
 void AreaView::mouseMove(const juce::MouseEvent& e)
 {
     hoverPos_ = e.getPosition();
     hoverValid_ = true;
     const auto h = hitAt(e.getPosition());
     setHover(h);
-    overlay_->repaint();
+    repaintHud();
     if (const auto bent = bendPointAt(e.getPosition())) {
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         status(describeCable(*bent) + "  (drag the bend point to move it, double-click to remove it)");
@@ -1005,7 +1024,7 @@ void AreaView::mouseExit(const juce::MouseEvent&)
 {
     setHover({});
     hoverValid_ = false;
-    overlay_->repaint();
+    repaintHud();
 }
 
 void AreaView::mouseDown(const juce::MouseEvent& e)
@@ -1348,6 +1367,8 @@ void AreaView::mouseUp(const juce::MouseEvent& e)
     }
     const Drag drag = std::exchange(drag_, Drag::None);
     doc_.endCoalescing();
+    if (drag == Drag::Module)
+        overlay_->repaint(); // the ghosts go, even when nothing moved
     if (drag == Drag::Pan) {
         setMouseCursor(juce::MouseCursor::NormalCursor);
         return;

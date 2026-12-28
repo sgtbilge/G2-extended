@@ -43,3 +43,28 @@ TEST_CASE("A module whose selection outline reaches into a repainted one is redr
     CHECK(g2ui::modulePaintExtent(below).intersects(kA));
     CHECK(g2ui::modulePaintExtent(kA).intersects(below));
 }
+
+TEST_CASE("Mouse movement with no HUD before or after repaints nothing on the overlay", "[hover_repaint]")
+{
+    CHECK(g2ui::hudDirtyRect({}, {}).empty());
+}
+
+TEST_CASE("A HUD that moved repaints where it was and where it is", "[hover_repaint]")
+{
+    CHECK(g2ui::hudDirtyRect({100, 100, 80, 24}, {300, 200, 60, 24}) == PaintRect{100, 100, 260, 124});
+}
+
+TEST_CASE("A HUD that appears or goes repaints only its own rectangle", "[hover_repaint]")
+{
+    const PaintRect pill{100, 100, 80, 24};
+    CHECK(g2ui::hudDirtyRect({}, pill) == pill);
+    CHECK(g2ui::hudDirtyRect(pill, {}) == pill);
+}
+
+TEST_CASE("The HUD's repaint covers its shadow", "[hover_repaint]")
+{
+    const auto r = g2ui::hudPaintExtent({100, 100, 80, 20});
+    CHECK(r.y + r.height >= 122); // the shadow ends at 121.5
+    CHECK(r.x <= 99);
+    CHECK(r.x + r.width >= 181);
+}

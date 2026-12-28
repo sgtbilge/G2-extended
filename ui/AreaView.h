@@ -3,6 +3,7 @@
 #pragma once
 
 #include "HintOverlay.h"
+#include "HoverRepaint.h"
 #include "ModulePainter.h"
 #include "PatchDocument.h"
 #include "LiveLeds.h"
@@ -149,6 +150,16 @@ private:
     void paintModules(juce::Graphics& g);
     void paintOverlay(juce::Graphics& g);
     void paintHoverHud(juce::Graphics& g);
+    // The floating pill naming what is under the mouse or being dragged, or none.
+    struct Hud {
+        juce::String text;
+        juce::Font font;
+        juce::Rectangle<int> pill;
+    };
+    std::optional<Hud> hud() const;
+    // Repaints where the pill was and where it is now.
+    void repaintHud();
+    PaintRect hudBounds_; // may hold pill pixels
     void paintHints(juce::Graphics& g);
     HintMode hintMode_ = HintMode::None;
     void paintCables(juce::Graphics& g);

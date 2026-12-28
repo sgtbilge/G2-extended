@@ -2,6 +2,7 @@
 // What moving the mouse over a patch area has to repaint. The hover cues are G2fresh's own drawing; only the pixels
 // they change are repainted. Plain C++.
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -12,6 +13,7 @@ struct PaintRect {
     int x = 0, y = 0, width = 0, height = 0;
 
     bool operator==(const PaintRect&) const = default;
+    bool empty() const { return width <= 0 || height <= 0; }
     bool intersects(const PaintRect& o) const
     {
         return x < o.x + o.width && o.x < x + width && y < o.y + o.height && o.y < y + height;
@@ -39,6 +41,24 @@ inline std::vector<PaintRect> hoverDirtyModules(std::uint8_t oldModule, const vo
     if (newBounds && newModule != oldModule)
         dirty.push_back(modulePaintExtent(*newBounds));
     return dirty;
+}
+
+// What a floating HUD pill's painting covers: its shadow lies 1.5 px below it.
+inline PaintRect hudPaintExtent(PaintRect pill)
+{
+    return {pill.x - 1, pill.y - 1, pill.width + 2, pill.height + 4};
+}
+
+// The overlay's rectangle to repaint as the mouse moves: where the HUD was and where it is now (empty: none).
+inline PaintRect hudDirtyRect(PaintRect previous, PaintRect current)
+{
+    if (previous.empty())
+        return current;
+    if (current.empty())
+        return previous;
+    const int x = std::min(previous.x, current.x), y = std::min(previous.y, current.y);
+    return {x, y, std::max(previous.x + previous.width, current.x + current.width) - x,
+            std::max(previous.y + previous.height, current.y + current.height) - y};
 }
 
 } // namespace g2ui
