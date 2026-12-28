@@ -41,6 +41,7 @@
 #include <atomic>
 #include <cstring>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -779,9 +780,9 @@ struct TestBus final : coldfire::Bus {
 TEST_CASE("ColdFire core: run()'s dispatch and specialised handlers do what step() does", "[g2emu]")
 {
     // Two cores on equal memories from equal states, one stepped through the general handlers (step()), the other
-    // through run() (its function table and the specialised MOVE, MOVEA, CLR, TST, CMP, LEA, JSR, PEA, ADDQ/SUBQ and
-    // Bcc handlers), one instruction at a time: the registers, flags, cycle counts and memories stay equal, through
-    // the exceptions that random code takes (illegal opcodes, odd addresses, privilege)
+    // through run() (its chain of specialised handlers), one instruction at a time: the registers, flags, cycle counts
+    // and memories stay equal, through the exceptions that random code takes (illegal opcodes, odd addresses,
+    // privilege)
     std::mt19937 rng(12345);
     auto rnd = [&](std::uint32_t n) { return std::uint32_t(rng() % n); };
     auto opcode = [&]() -> std::uint16_t {
@@ -847,6 +848,325 @@ TEST_CASE("ColdFire core: run()'s dispatch and specialised handlers do what step
         instructions += a.getInstructionCount();
     }
     CHECK(instructions > 20000);
+}
+
+namespace {
+// RAM from address 0, of which the core's fast window is only a part (code and data outside it go through the bus, as
+// the G2's SRAM and chip selects do), and what the bus sees: every access with the core's clock at that moment. Some
+// addresses outside the window cost wait cycles, some end the run (as the G2's interrupt controller does).
+struct WindowBus final : coldfire::Bus {
+    static constexpr std::uint32_t Size = 0x8000, Window = 0x2000, WindowSize = 0x5000;
+    struct Access {
+        std::uint32_t kind = 0, address = 0, value = 0, pc = 0;
+        std::uint64_t cycles = 0;
+        bool operator==(const Access&) const = default;
+    };
+    Bytes mem = Bytes(Size, 0);
+    std::vector<Access> log;
+    coldfire::Cpu* core = nullptr;
+    bool stop = false, waits = true;
+    int taking = 0;
+
+    static bool inWindow(std::uint32_t a) { return a - Window < WindowSize; }
+    void note(std::uint32_t kind, std::uint32_t a, std::uint32_t v)
+    {
+        // While an interrupt is taken (its acknowledge, the frame's two longs, the vector) no instruction runs:
+        // getInstructionPC() is then some earlier one's
+        if(kind == 7) taking = 4;
+        log.push_back({kind, a, v, taking ? 0 : core->getInstructionPC(), core->getCycles()});
+        if(taking) --taking;
+        if(!waits || inWindow(a)) return;
+        core->m_g2WaitCycles += a >> 3 & 7;
+        if((a & 0x70) == 0x70) stop = true;
+    }
+    std::uint8_t peek(std::uint32_t a) const { return mem[a % Size]; }
+    std::uint32_t get(std::uint32_t a, int bytes) const
+    {
+        std::uint32_t v = 0;
+        for(int k = 0; k < bytes; ++k) v = v << 8 | peek(a + std::uint32_t(k));
+        return v;
+    }
+    void put(std::uint32_t a, std::uint32_t v, int bytes)
+    {
+        for(int k = 0; k < bytes; ++k) mem[(a + std::uint32_t(k)) % Size] = std::uint8_t(v >> (8 * (bytes - 1 - k)));
+    }
+    std::uint8_t read8(std::uint32_t a) override { note(1, a, 0); return std::uint8_t(get(a, 1)); }
+    std::uint16_t read16(std::uint32_t a) override { note(2, a, 0); return std::uint16_t(get(a, 2)); }
+    std::uint32_t read32(std::uint32_t a) override { note(3, a, 0); return get(a, 4); }
+    void write8(std::uint32_t a, std::uint8_t v) override { note(4, a, v); put(a, v, 1); }
+    void write16(std::uint32_t a, std::uint16_t v) override { note(5, a, v); put(a, v, 2); }
+    void write32(std::uint32_t a, std::uint32_t v) override { note(6, a, v); put(a, v, 4); }
+    std::uint8_t interruptAcknowledge(std::uint8_t level) override { note(7, level, 0); return std::uint8_t(24 + level); }
+};
+
+// Two cores on a bus each: one stepped through the general handlers, the other through run()
+struct CorePair {
+    WindowBus busA, busB;
+    // on the heap: a core's instruction tables take about 1.5 MB (Windows gives a thread 1 MB of stack)
+    std::unique_ptr<coldfire::Cpu> a = std::make_unique<coldfire::Cpu>(busA), b = std::make_unique<coldfire::Cpu>(busB);
+    CorePair()
+    {
+        for(auto [bus, core] : {std::pair{&busA, a.get()}, std::pair{&busB, b.get()}})
+        {
+            bus->core = core;
+            core->setFastMemory(bus->mem.data() + WindowBus::Window, WindowBus::Window, WindowBus::WindowSize);
+        }
+    }
+    // not halted or stopped any more; the vectors this reads are not part of the comparison
+    void reset()
+    {
+        a->reset();
+        b->reset();
+        forget();
+    }
+    void forget()
+    {
+        busA.log.clear();
+        busB.log.clear();
+    }
+    void poke(std::uint32_t at, std::uint16_t v) { busA.put(at, v, 2); busB.put(at, v, 2); }
+    template<typename F> void both(F f) { f(*a); f(*b); }
+    // what run() says it does, by steps, and run()
+    void run(std::uint64_t cycles)
+    {
+        busA.stop = busB.stop = false;
+        const auto limitA = a->getCycles() + cycles, limitB = b->getCycles() + cycles;
+        while(a->getCycles() < limitA && !busA.stop && !a->isStopped() && !a->isHalted()) a->step();
+        b->run(limitB, busB.stop);
+    }
+    bool same(bool memory = true) const
+    {
+        bool r = a->getPC() == b->getPC() && a->getSR() == b->getSR() && a->getCycles() == b->getCycles() &&
+                 a->getInstructionCount() == b->getInstructionCount() && a->isHalted() == b->isHalted() &&
+                 a->isStopped() == b->isStopped() && busA.stop == busB.stop && busA.log == busB.log && (!memory || busA.mem == busB.mem);
+        for(std::uint32_t i = 0; i < 8; ++i) r = r && a->getD(i) == b->getD(i) && a->getA(i) == b->getA(i);
+        return r;
+    }
+    std::string difference() const
+    {
+        std::ostringstream o;
+        o << std::hex << "step() / run(): PC " << a->getPC() << " / " << b->getPC() << ", SR " << a->getSR() << " / " << b->getSR() << std::dec
+          << ", cycles " << a->getCycles() << " / " << b->getCycles() << ", instructions " << a->getInstructionCount() << " / "
+          << b->getInstructionCount() << ", bus accesses " << busA.log.size() << " / " << busB.log.size() << (busA.log == busB.log ? "" : " (differ)")
+          << (busA.mem == busB.mem ? "" : ", memory differs") << std::hex;
+        for(std::uint32_t i = 0; i < 8; ++i)
+        {
+            if(a->getD(i) != b->getD(i)) o << ", D" << i << " " << a->getD(i) << " / " << b->getD(i);
+            if(a->getA(i) != b->getA(i)) o << ", A" << i << " " << a->getA(i) << " / " << b->getA(i);
+        }
+        return o.str();
+    }
+};
+} // namespace
+
+TEST_CASE("ColdFire core: run() executes every opcode as step() does", "[g2emu]")
+{
+    // Each of the 65,536 opcodes a few times, from random states that lean to the edges: operands around zero and the
+    // sign, shift counts around 32, addresses at any alignment in the window, at its two ends and outside it (absolute
+    // ones too), index words that are valid and ones that are an address error.
+    CorePair p;
+    p.busA.waits = p.busB.waits = false;
+    std::mt19937 rng(367);
+    auto rnd = [&](std::uint32_t n) { return std::uint32_t(rng() % n); };
+    using W = WindowBus;
+    const std::uint32_t edges[] = {0, 1, 0x7fffffff, 0x80000000, 0xffffffff, 0x80, 0xff80, 0x8000, 31, 32, 33, 0x7fff8000};
+    auto address = [&]() -> std::uint32_t {
+        switch(rnd(8))
+        {
+        case 0: return W::Window + rnd(8);                      // the window's ends
+        case 1: return W::Window + W::WindowSize - 8 + rnd(16);
+        case 2: return rnd(W::Size);                            // anywhere
+        case 3: return W::Window + 0x100 + rnd(0x1000);         // at any alignment
+        default: return W::Window + 0x100 + 4 * rnd(0x400);
+        }
+    };
+    const std::uint32_t code = W::Window + 0x1800;
+    for(std::uint32_t o = 0; o < W::Size; o += 2) p.poke(o, std::uint16_t(rng()));
+    for(std::uint32_t v = 0; v < 64; ++v) for(int half = 0; half < 2; ++half) p.poke(4 * v + 2 * std::uint32_t(half), half ? 0x5000 : 0);
+    std::size_t chainedOpcodes = 0;
+    for(std::uint32_t op = 0; op < 0x10000; ++op)
+    {
+        bool chained = false;
+        for(int round = 0; round < 16; ++round)
+        {
+            p.reset();
+            for(std::uint32_t i = 0; i < 8; ++i)
+            {
+                const std::uint32_t d = round % 4 == 0 || round % 4 == 3 ? rnd(64) : rnd(3) == 0 ? std::uint32_t(rng()) : edges[rnd(std::size(edges))];
+                const std::uint32_t an = address();
+                p.both([&](auto& c) { c.setD(i, d); c.setA(i, an); });
+            }
+            // where an instruction may start: also at the window's end and outside it
+            const std::uint32_t pc = round < 13 ? code : round == 13 ? W::Window + W::WindowSize - 16 + 2 * rnd(8) : 0x7800;
+            const std::uint16_t sr = std::uint16_t((rnd(4) ? 0x2700 : 0x0000) | rnd(32));
+            p.both([&](auto& c) { c.setPC(pc); c.setSR(sr); });
+            p.poke(pc, std::uint16_t(op));
+            // the words that follow: a displacement, an index word (mostly valid), an address; in every second round
+            // long addresses
+            for(std::uint32_t k = 1; k <= 5; ++k)
+            {
+                const auto kind = round % 4 == 0 ? 2 : rnd(4);
+                const auto n = std::uint16_t(kind == 0 ? rng() : kind == 1 ? rnd(256) : kind == 2 ? (rng() & (rnd(4) ? 0x70ff : 0xf0ff)) | 0x0800 | rnd(3) << 9 : address());
+                p.poke(pc + 2 * k, round % 2 == 0 ? n : k % 2 ? 0 : address());
+            }
+            const auto before = p.b->getChainedCount();
+            p.run(1);
+            chained |= p.b->getChainedCount() != before;
+            if(!p.same(round % 8 == 7))
+            {
+                INFO("opcode " << std::hex << op << " at " << pc << ", round " << round);
+                FAIL(p.difference());
+            }
+            // no instruction at all (illegal, line A, line F): the same every time
+            const bool none = std::any_of(p.busA.log.begin(), p.busA.log.end(), [](const auto& e) {
+                return e.kind == 3 && (e.address == 4 * 4 || e.address == 10 * 4 || e.address == 11 * 4);
+            });
+            p.forget();
+            if(none) break;
+        }
+        chainedOpcodes += chained;
+    }
+    // It was the chain that ran them: 26,859 opcodes have a handler there (the rest are illegal, change SR, divide,
+    // use X, or are rare), of which 254 are a BRA or BSR to an odd address, which faults.
+    CHECK(chainedOpcodes > 25000);
+}
+
+TEST_CASE("ColdFire core: run() over many instructions is step() by step(), with interrupts, faults and a bus that waits and stops it", "[g2emu]")
+{
+    // Random code that loads, stores (also over itself: all of the window is code), branches, calls and returns, changes
+    // the interrupt mask and faults, run in slices of random length with random interrupt requests between them. Its
+    // stores and jumps leave the window often enough.
+    using W = WindowBus;
+    std::mt19937 rng(5407);
+    auto rnd = [&](std::uint32_t n) { return std::uint32_t(rng() % n); };
+    std::uint64_t instructions = 0, chained = 0, slices = 0, interrupts = 0, faults = 0;
+    CorePair p;
+    for(int program = 0; program < 1000; ++program)
+    {
+        std::uint32_t at = 0x400;
+        auto emit = [&](std::uint32_t w) { p.poke(at, std::uint16_t(w)); at += 2; };
+        // an effective address's further words: a small displacement, an index word (at times a bad one), a long address
+        auto further = [&](std::uint32_t ea) {
+            const auto mode = ea >> 3 & 7, reg = ea & 7;
+            if(mode == 5 || (mode == 7 && (reg == 2 || reg == 4))) emit(rnd(0x40) * 2);
+            else if(mode == 6 || (mode == 7 && reg == 3)) emit(rnd(16) ? (rng() & 0xf03f) | 0x0800 : rng());
+            else if(mode == 7 && reg == 1) { emit(0); emit(0x300 + rnd(W::Size - 0x400)); }
+            else if(mode == 7 && reg == 0) emit(0x300 + rnd(W::Size - 0x400));
+        };
+        while(at < W::Size - 16)
+        {
+            const std::uint32_t reg = rnd(8), rx = rnd(8) << 9, size = rnd(3) << 6;
+            // a source, and something to write to: a register, or memory by an address register, mostly
+            const std::uint32_t from = rnd(16) == 0 ? 0x38 | rnd(4) : rnd(7) << 3 | reg;
+            const std::uint32_t to = rnd(16) == 0 ? 0x38 | rnd(2) : (rnd(2) ? 0 : 2 + rnd(5)) << 3 | reg;
+            const std::uint32_t memory = (2 + rnd(5)) << 3 | reg;
+            switch(rnd(20))
+            {
+            case 0: case 1: case 2: case 3:  // MOVE, MOVEA
+                emit((2 + rnd(2)) << 12 | (to & 7) << 9 | (to & 0x38) << 3 | from);
+                further(from);
+                further(to);
+                break;
+            case 4: emit(0x1000 | (to & 7) << 9 | (to & 0x38) << 3 | (from & 0x38 ? memory : reg)); if(from & 0x38) further(memory); further(to); break;
+            case 5: emit(0x4200 | size | to); further(to); break;                             // CLR
+            case 6: emit(0x4a00 | size | from); further(from); break;                         // TST
+            case 7: emit(0x9080 | rnd(2) << 14 | rnd(2) << 13 | rx | from); further(from); break;  // SUB, CMP, ADD ...
+            case 8: emit(0x8180 | rnd(7) << 12 | rx | memory); further(memory); break;         // ... to memory
+            case 9: emit(0x5080 | rx | rnd(2) << 8 | to); further(to); break;                  // ADDQ, SUBQ
+            case 10: case 11: emit(0x6000 | rnd(16) << 8 | (1 + rnd(0x1f)) * 2 | (rnd(4) ? 0 : 0x80)); break;  // Bcc, BSR
+            case 12: emit(0x4e80 | rnd(2) << 6 | 0x3a); emit(rnd(0x40) * 2); break;            // JSR, JMP d16(PC)
+            case 13: emit(rnd(8) ? 0x4e75 : 0x4e73); break;                                   // RTS, RTE
+            case 14: emit(0x46fc); emit(0x2000 | rnd(8) << 8 | rnd(32) | (rnd(16) == 0 ? 0x8000 : 0)); break;  // MOVE to SR, at times with T
+            case 15: emit(0x48d0 | rnd(2) << 10 | rnd(8)); emit(rng() & 0x0fff); break;        // MOVEM
+            case 16: emit(0xe080 | rnd(8) << 9 | rnd(2) << 8 | (rng() & 0x2f)); break;         // shifts
+            case 17: emit(0x7000 | rx | rnd(256)); break;                                     // MOVEQ
+            case 18: emit(0x41c0 | rx | 0x28 | reg); emit(rnd(0x40) * 2); break;               // LEA d16(An)
+            default: emit(rnd(4) ? 0x5080 | rx | 1 << 3 | reg : rng()); break;                // ADDQ to An, or anything
+            }
+        }
+        // the handlers of the exceptions, outside the window and in it: they skip a word and return
+        for(std::uint32_t v = 0; v < 64; ++v)
+        {
+            const std::uint32_t h = (rnd(2) ? 0x200 : W::Window) + 8 * rnd(16);
+            p.poke(4 * v, 0);
+            p.poke(4 * v + 2, std::uint16_t(rnd(200) ? h : h + 1));  // an odd one halts the core
+        }
+        for(const std::uint32_t base : {0x200u, W::Window})
+            for(std::uint32_t k = 0; k < 16; ++k)
+            {
+                at = base + 8 * k;
+                for(auto w : {0x54af, 0x0004, 0x4e73, 0x4e71}) emit(std::uint32_t(w));  // ADDQ.L #2,4(A7); RTE; NOP
+            }
+        p.reset();
+        for(std::uint32_t i = 0; i < 8; ++i)
+        {
+            const std::uint32_t d = rnd(2) ? std::uint32_t(rng()) : rnd(0x100);
+            const std::uint32_t an = (W::Window + 0x200 + rnd(W::WindowSize - 0x400)) & (rnd(4) ? ~3u : ~0u);
+            p.both([&](auto& c) { c.setD(i, d); c.setA(i, an); });
+        }
+        const std::uint32_t pc = W::Window + 0x100 + 2 * rnd(0x1000), sp = W::Window + 0x4c00;
+        p.both([&](auto& c) { c.setPC(pc); c.setSR(0x2000); c.setA(7, sp); c.setInterruptLevel(0); });
+        const auto from = p.a->getInstructionCount(), fromChained = p.b->getChainedCount();
+        for(int slice = 0; slice < 60 && !p.a->isHalted() && !p.a->isStopped(); ++slice)
+        {
+            if(rnd(3) == 0)
+            {
+                const auto level = std::uint8_t(rnd(3) ? 0 : rnd(8));
+                p.both([&](auto& c) { c.setInterruptLevel(level); });
+            }
+            p.run(1 + (rnd(4) ? rnd(200) : rnd(4)));
+            ++slices;
+            if(!p.same())
+            {
+                INFO("program " << program << ", slice " << slice);
+                FAIL(p.difference());
+            }
+            for(const auto& e : p.busA.log)
+            {
+                interrupts += e.kind == 7;
+                faults += e.kind == 3 && e.address >= 8 && e.address < 0x40;
+            }
+            p.forget();
+        }
+        instructions += p.a->getInstructionCount() - from;
+        chained += p.b->getChainedCount() - fromChained;
+    }
+    INFO(instructions << " instructions, " << chained << " in the chain, " << slices << " slices, " << interrupts << " interrupts, " << faults << " faults");
+    CHECK(instructions > 100000);
+    CHECK(chained > 80000);
+    CHECK(interrupts > 1000);
+    CHECK(faults > 1000);
+}
+
+TEST_CASE("ColdFire core: code that rewrites the next instruction runs the new one", "[g2emu]")
+{
+    using W = WindowBus;
+    CorePair p;
+    const std::uint32_t at = W::Window + 0x100;
+    const std::uint16_t code[] = {
+        0x4e71,          // nop
+        0x3081,          // move.w d1,(a0): a0 points at the next instruction
+        0x7001,          // moveq #1,d0, which becomes moveq #7,d0
+        0x5280,          // addq.l #1,d0
+        0x23c2, 0x0000, std::uint16_t(at + 16),  // move.l d2,(the long after the next word).l
+        0x0680, 0x0000, 0x0001,                  // addi.l #1,d0, which becomes addi.l #$100,d0
+        0x46fc, 0x2000,  // move.w #$2000,sr
+        0x60fe,          // bra *
+    };
+    for(std::uint32_t k = 0; k < std::size(code); ++k) p.poke(at + 2 * k, code[k]);
+    p.both([&](auto& c) {
+        c.setPC(at);
+        c.setSR(0x2700);
+        c.setA(0, at + 4);
+        c.setD(1, 0x7007);
+        c.setD(2, 0x100);
+    });
+    p.run(200);
+    INFO(p.difference());
+    CHECK(p.same());
+    CHECK(p.b->getD(0) == 7 + 1 + 0x100);
+    CHECK(p.b->getPC() == at + 24);
+    CHECK(p.b->getChainedCount() >= 20);
 }
 
 TEST_CASE("Real-time threads: the emulated G2s keep them while all of theirs fit on the performance cores", "[g2emu]")

@@ -213,9 +213,10 @@ configure_file(${gm_cfcpu_h_SOURCE_DIR}/cfCpu.h ${_cf_dir}/cfCpu.h COPYONLY)
 #   instead of through the virtual Bus calls; everything else still goes to the bus;
 # * Cpu::run(), the stepping loop inside the core, and the bus's wait cycles in a field of the core
 #   (m_g2WaitCycles) instead of a virtual call per instruction;
-# * the dispatch through a table of plain function pointers, and specialised handlers (operand size and address
-#   mode as template arguments) for the most frequent instructions, with the address decoding and memory access
-#   helpers inlined: g2emu/coldfire/cfFast*.
+# * the frequent instructions, as long as they touch only registers and that window, in a chain of specialised handlers
+#   (operand size and address mode as template arguments) that hand each other the PC, the condition codes and the
+#   counts in registers; the core's own handlers do the rest, with the address decoding and memory access helpers
+#   inlined: g2emu/coldfire/cfFast*.
 # Edits the copies above with g2_patch_file.
 g2_patch_file(${_cf_dir}/cfCpu.h
   "#include <functional>"
@@ -225,7 +226,9 @@ g2_patch_file(${_cf_dir}/cfCpu.h
   "		uint32_t step();"
   "		uint32_t step();
 
-		// G2FRESH: steps until the cycle count reaches _cycleLimit, _stop is set (by the bus), or the core stops or halts
+		// G2FRESH: steps until the cycle count reaches _cycleLimit, _stop is set (by the bus), or the core stops or halts.
+		// getInstructionPC() is right while an instruction accesses the bus, but not after run() nor in an interrupt
+		// acknowledge: the chain (cfFast.inl) does not keep it.
 		void run(uint64_t _cycleLimit, const bool& _stop);
 
 		// G2FRESH: bus wait cycles, added by the bus while an instruction runs and taken by the core at its end, as
@@ -276,20 +279,28 @@ g2_patch_file(${_cf_dir}/cfCpu.h
 		{
 			m_fastMem = _mem; m_fastBase = _base;
 			m_fastEnd2 = _size >= 2 ? _size - 1 : 0; m_fastEnd4 = _size >= 4 ? _size - 3 : 0;
+			m_chainEnd = _size >= 16 ? _size - 12 : 0;
 		}
+
+		// G2FRESH: how many of the instructions ran in the chain (cfFast.inl)
+		uint64_t getChainedCount() const { return m_chained; }
 
 		void setUnimplementedCallback(UnimplementedCallback _cb)"
   "		Bus& m_bus;"
   "		Bus& m_bus;
 		uint8_t* m_fastMem = nullptr;	// G2FRESH: see setFastMemory
-		uint32_t m_fastBase = 0, m_fastEnd2 = 0, m_fastEnd4 = 0;
-		uint16_t fast16(const uint32_t _o) const { return static_cast<uint16_t>(m_fastMem[_o] << 8 | m_fastMem[_o + 1]); }
-		uint32_t fast32(const uint32_t _o) const { return static_cast<uint32_t>(m_fastMem[_o]) << 24 | static_cast<uint32_t>(m_fastMem[_o + 1]) << 16 | static_cast<uint32_t>(m_fastMem[_o + 2]) << 8 | m_fastMem[_o + 3]; }")
+		uint32_t m_fastBase = 0, m_fastEnd2 = 0, m_fastEnd4 = 0, m_chainEnd = 0;	// (m_chainEnd: for the chain's opcodes)
+		uint64_t m_chainAcct = 0, m_chained = 0;
+		uint16_t fast16(const uint32_t _o) const { return loadBe16(m_fastMem + _o); }
+		uint32_t fast32(const uint32_t _o) const { return loadBe32(m_fastMem + _o); }"
+  "		std::array<Handler, 65536> m_table{};"
+  "		std::array<Handler, 65536> m_table{};
+		std::array<ChainHandler, 65536> m_chain{};	// G2FRESH: cfFastMembers.inl")
 g2_patch_file(${_cf_dir}/cfCpu.cpp
   "		buildTable();
 "
   "		buildTable();
-		buildFastTable();
+		buildChainTable();
 "
   "	uint32_t Cpu::step()
 	{"
