@@ -29,7 +29,7 @@
     0,
     0
    ],
-   "toolbarSlots": 26
+   "toolbarSlots": 27
   },
   {
    "index": 3,
@@ -49,7 +49,7 @@
     150,
     230
    ],
-   "toolbarSlots": 9
+   "toolbarSlots": 10
   },
   {
    "index": 5,
@@ -59,7 +59,7 @@
     187,
     187
    ],
-   "toolbarSlots": 12
+   "toolbarSlots": 13
   },
   {
    "index": 6,
@@ -69,7 +69,7 @@
     130,
     132
    ],
-   "toolbarSlots": 19
+   "toolbarSlots": 20
   },
   {
    "index": 7,
@@ -89,7 +89,7 @@
     89,
     255
    ],
-   "toolbarSlots": 11
+   "toolbarSlots": 13
   },
   {
    "index": 9,
@@ -99,7 +99,7 @@
     113,
     115
    ],
-   "toolbarSlots": 9
+   "toolbarSlots": 13
   },
   {
    "index": 10,
@@ -139,7 +139,7 @@
     234,
     1
    ],
-   "toolbarSlots": 14
+   "toolbarSlots": 15
   },
   {
    "index": 14,
@@ -149,7 +149,7 @@
     207,
     65
    ],
-   "toolbarSlots": 6
+   "toolbarSlots": 7
   },
   {
    "index": 15,
@@ -265,6 +265,123 @@
     "kinds": []
    },
    "replaceGroup": "Keyboard Group"
+  },
+  {
+   "typeId": 2,
+   "kind": "module",
+   "shortName": "WaveFold",
+   "longName": "WaveFold",
+   "fileName": "G2X_WaveFold",
+   "panelResId": 2002,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Fold",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    },
+    {
+     "index": 1,
+     "name": "Bias",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 0,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0,
+    1
+   ],
+   "category": "Shaper",
+   "categoryIndex": 9,
+   "pageIndex": 0,
+   "toolbarSlot": 9,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_WaveFoldSize",
+    "s16": [
+     0,
+     38,
+     3,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     38
+    ],
+    "s32": [
+     253,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 3,
@@ -2057,6 +2174,182 @@
    "replaceGroup": "Osc Group"
   },
   {
+   "typeId": 10,
+   "kind": "module",
+   "shortName": "LPG",
+   "longName": "LPG",
+   "fileName": "G2X_LPG",
+   "panelResId": 2010,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 1,
+     "name": "CV",
+     "type": "control",
+     "bandwidth": "dynamic",
+     "color": "blue"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Level",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0
+   ],
+   "category": "Filter",
+   "categoryIndex": 6,
+   "pageIndex": 0,
+   "toolbarSlot": 18,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_LPGSize",
+    "s16": [
+     0,
+     20,
+     2,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     20
+    ],
+    "s32": [
+     221,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
+   "typeId": 11,
+   "kind": "module",
+   "shortName": "Z1Delay",
+   "longName": "Z1Delay",
+   "fileName": "G2X_Z1Delay",
+   "panelResId": 2011,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [],
+   "modes": [],
+   "editOrder": [],
+   "category": "Delay",
+   "categoryIndex": 8,
+   "pageIndex": 0,
+   "toolbarSlot": 11,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_Z1DelaySize",
+    "s16": [
+     0,
+     4,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     4
+    ],
+    "s32": [
+     189,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
    "typeId": 12,
    "kind": "module",
    "shortName": "Reverb",
@@ -2520,6 +2813,102 @@
    "replaceGroup": "Osc Group"
   },
   {
+   "typeId": 14,
+   "kind": "module",
+   "shortName": "TanhDrive",
+   "longName": "TanhDrive",
+   "fileName": "G2X_TanhDrive",
+   "panelResId": 2014,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Drive",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0
+   ],
+   "category": "Shaper",
+   "categoryIndex": 9,
+   "pageIndex": 0,
+   "toolbarSlot": 10,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_TanhDriveSize",
+    "s16": [
+     0,
+     17,
+     2,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     17
+    ],
+    "s32": [
+     221,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
    "typeId": 15,
    "kind": "module",
    "shortName": "Sw8-1",
@@ -2684,6 +3073,102 @@
     "kinds": []
    },
    "replaceGroup": "Switch Group"
+  },
+  {
+   "typeId": 16,
+   "kind": "module",
+   "shortName": "RectMix",
+   "longName": "RectMix",
+   "fileName": "G2X_RectMix",
+   "panelResId": 2016,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Mix",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0
+   ],
+   "category": "Shaper",
+   "categoryIndex": 9,
+   "pageIndex": 0,
+   "toolbarSlot": 11,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_RectMixSize",
+    "s16": [
+     0,
+     9,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     9
+    ],
+    "s32": [
+     221,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 17,
@@ -6510,6 +6995,102 @@
    "replaceGroup": "Switch Group"
   },
   {
+   "typeId": 37,
+   "kind": "module",
+   "shortName": "BitCrush",
+   "longName": "BitCrush",
+   "fileName": "G2X_BitCrush",
+   "panelResId": 2037,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Rate",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0
+   ],
+   "category": "Shaper",
+   "categoryIndex": 9,
+   "pageIndex": 0,
+   "toolbarSlot": 12,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_BitCrushSize",
+    "s16": [
+     0,
+     17,
+     4,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     17
+    ],
+    "s32": [
+     221,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
    "typeId": 38,
    "kind": "module",
    "shortName": "Pulse",
@@ -6675,6 +7256,107 @@
     ]
    },
    "replaceGroup": "Logic Group"
+  },
+  {
+   "typeId": 39,
+   "kind": "module",
+   "shortName": "MathOps",
+   "longName": "MathOps",
+   "fileName": "G2X_MathOps",
+   "panelResId": 2039,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "A",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 1,
+     "name": "B",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Sum",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 1,
+     "name": "Diff",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 2,
+     "name": "Min",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 3,
+     "name": "Max",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [],
+   "modes": [],
+   "editOrder": [],
+   "category": "Logic",
+   "categoryIndex": 13,
+   "pageIndex": 0,
+   "toolbarSlot": 14,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_MathOpsSize",
+    "s16": [
+     0,
+     19,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     19
+    ],
+    "s32": [
+     189,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 40,
@@ -11943,6 +12625,109 @@
    "replaceGroup": "Logic Group"
   },
   {
+   "typeId": 65,
+   "kind": "module",
+   "shortName": "Turing",
+   "longName": "Turing",
+   "fileName": "G2X_Turing",
+   "panelResId": 2065,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "Clk",
+     "type": "logic",
+     "bandwidth": "dynamic",
+     "color": "yellow"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "CV",
+     "type": "control",
+     "bandwidth": "dynamic",
+     "color": "blue"
+    },
+    {
+     "index": 1,
+     "name": "Gate",
+     "type": "logic",
+     "bandwidth": "dynamic",
+     "color": "yellow"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Lock",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0
+   ],
+   "category": "Rnd",
+   "categoryIndex": 4,
+   "pageIndex": 0,
+   "toolbarSlot": 9,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_TuringSize",
+    "s16": [
+     0,
+     33,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     33
+    ],
+    "s32": [
+     221,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
    "typeId": 66,
    "kind": "module",
    "shortName": "Mix2-1B",
@@ -12151,6 +12936,130 @@
     "kinds": []
    },
    "replaceGroup": "Mix Group"
+  },
+  {
+   "typeId": 67,
+   "kind": "module",
+   "shortName": "Maths",
+   "longName": "Maths",
+   "fileName": "G2X_Maths",
+   "panelResId": 2067,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 1,
+     "name": "EOC",
+     "type": "logic",
+     "bandwidth": "dynamic",
+     "color": "yellow"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Rise",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 32,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    },
+    {
+     "index": 1,
+     "name": "Fall",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0,
+    1
+   ],
+   "category": "Env",
+   "categoryIndex": 5,
+   "pageIndex": 0,
+   "toolbarSlot": 12,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_MathsSize",
+    "s16": [
+     0,
+     30,
+     4,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     30
+    ],
+    "s32": [
+     253,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 68,
@@ -12484,6 +13393,130 @@
    "replaceGroup": "Logic Group"
   },
   {
+   "typeId": 70,
+   "kind": "module",
+   "shortName": "Euclidean",
+   "longName": "Euclidean",
+   "fileName": "G2X_Euclidean",
+   "panelResId": 2070,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "Clk",
+     "type": "logic",
+     "bandwidth": "dynamic",
+     "color": "yellow"
+    },
+    {
+     "index": 1,
+     "name": "Rst",
+     "type": "logic",
+     "bandwidth": "dynamic",
+     "color": "yellow"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Trig",
+     "type": "logic",
+     "bandwidth": "dynamic",
+     "color": "yellow"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Steps",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    },
+    {
+     "index": 1,
+     "name": "Hits",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 40,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0,
+    1
+   ],
+   "category": "Seq",
+   "categoryIndex": 14,
+   "pageIndex": 0,
+   "toolbarSlot": 6,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_EuclideanSize",
+    "s16": [
+     0,
+     21,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     21
+    ],
+    "s32": [
+     253,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
    "typeId": 71,
    "kind": "module",
    "shortName": "EnvFollow",
@@ -12701,6 +13734,123 @@
     "kinds": []
    },
    "replaceGroup": "Note Group"
+  },
+  {
+   "typeId": 73,
+   "kind": "module",
+   "shortName": "Supersaw",
+   "longName": "Supersaw",
+   "fileName": "G2X_Supersaw",
+   "panelResId": 2073,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "Pitch",
+     "type": "control",
+     "bandwidth": "dynamic",
+     "color": "blue"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Tune",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    },
+    {
+     "index": 1,
+     "name": "Detune",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 48,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0,
+    1
+   ],
+   "category": "Osc",
+   "categoryIndex": 2,
+   "pageIndex": 0,
+   "toolbarSlot": 25,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_SupersawSize",
+    "s16": [
+     0,
+     43,
+     5,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     43
+    ],
+    "s32": [
+     253,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 74,
@@ -13085,6 +14235,130 @@
    "replaceGroup": "Switch Group"
   },
   {
+   "typeId": 77,
+   "kind": "module",
+   "shortName": "Diode303",
+   "longName": "Diode303",
+   "fileName": "G2X_Diode303",
+   "panelResId": 2077,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 1,
+     "name": "CV",
+     "type": "control",
+     "bandwidth": "dynamic",
+     "color": "blue"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Cut",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 80,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    },
+    {
+     "index": 1,
+     "name": "Res",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 48,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0,
+    1
+   ],
+   "category": "Filter",
+   "categoryIndex": 6,
+   "pageIndex": 0,
+   "toolbarSlot": 19,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_Diode303Size",
+    "s16": [
+     0,
+     44,
+     6,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     44
+    ],
+    "s32": [
+     253,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
+  },
+  {
    "typeId": 78,
    "kind": "module",
    "shortName": "Sw1-8",
@@ -13383,6 +14657,116 @@
     "kinds": []
    },
    "replaceGroup": "Switch Group"
+  },
+  {
+   "typeId": 80,
+   "kind": "module",
+   "shortName": "SubOct",
+   "longName": "SubOct",
+   "fileName": "G2X_SubOct",
+   "panelResId": 2080,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 1,
+     "name": "-1",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    },
+    {
+     "index": 2,
+     "name": "-2",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Mix",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 64,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0
+   ],
+   "category": "Osc",
+   "categoryIndex": 2,
+   "pageIndex": 0,
+   "toolbarSlot": 26,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_SubOctSize",
+    "s16": [
+     0,
+     27,
+     4,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     27
+    ],
+    "s32": [
+     221,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 81,
@@ -15233,6 +16617,123 @@
     "kinds": []
    },
    "replaceGroup": "Filter Group"
+  },
+  {
+   "typeId": 93,
+   "kind": "module",
+   "shortName": "CombDamp",
+   "longName": "CombDamp",
+   "fileName": "G2X_CombDamp",
+   "panelResId": 2093,
+   "faceResId": 0,
+   "height": 2,
+   "inputs": [
+    {
+     "index": 0,
+     "name": "In",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "outputs": [
+    {
+     "index": 0,
+     "name": "Out",
+     "type": "audio",
+     "bandwidth": "dynamic",
+     "color": "blue_red"
+    }
+   ],
+   "params": [
+    {
+     "index": 0,
+     "name": "Fdbk",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 96,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    },
+    {
+     "index": 1,
+     "name": "Damp",
+     "min": 0,
+     "max": 127,
+     "count": 128,
+     "default": 32,
+     "paramClass": 139,
+     "rangeId": 71,
+     "rangeType": "Level_100",
+     "morphable": true,
+     "midiAssignable": true,
+     "momentary": false,
+     "textFunc": null,
+     "textFuncDeps": [],
+     "infoFunc": 0,
+     "control": "Knob",
+     "knobButtonParam": null,
+     "affects": []
+    }
+   ],
+   "modes": [],
+   "editOrder": [
+    0,
+    1
+   ],
+   "category": "Delay",
+   "categoryIndex": 8,
+   "pageIndex": 0,
+   "toolbarSlot": 12,
+   "flags": {
+    "selectable": true,
+    "inEditor": true,
+    "defaultLocked": false,
+    "uprate": 0,
+    "hasDynamicConnectors": true,
+    "keepIfUnused": false,
+    "contexts": [
+     "fx",
+     "va"
+    ]
+   },
+   "ledNames": [],
+   "resources": {
+    "symbol": "_kG2X_CombDampSize",
+    "s16": [
+     0,
+     28,
+     7,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     28
+    ],
+    "s32": [
+     253,
+     0,
+     0
+    ]
+   },
+   "leds": {
+    "count": 0,
+    "groups": 0,
+    "kinds": []
+   }
   },
   {
    "typeId": 94,

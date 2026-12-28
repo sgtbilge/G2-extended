@@ -15,6 +15,17 @@ const ConnectorDef kOutputs1[] = {
     {"Note", SignalType::Control, ConnColor::Blue, Bandwidth::Static},
     {"Exp", SignalType::Control, ConnColor::Blue, Bandwidth::Static},
 };
+const ConnectorDef kInputs2[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs2[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams2[] = {
+    {"Fold", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+    {"Bias", 0, 127, 0, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder2[] = {0, 1};
 const ConnectorDef kInputs3[] = {
     {"In1", SignalType::Audio, ConnColor::Red, Bandwidth::Static},
     {"In2", SignalType::Audio, ConnColor::Red, Bandwidth::Static},
@@ -137,6 +148,23 @@ const std::uint8_t kEditOrder9[] = {0, 1, 7, 4, 5, 6, 2, 3};
 const ModeDef kModes9[] = {
     {"Wave", 0, 5, 0, 0, "OscWaveForm_2"},
 };
+const ConnectorDef kInputs10[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"CV", SignalType::Control, ConnColor::Blue, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs10[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams10[] = {
+    {"Level", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder10[] = {0};
+const ConnectorDef kInputs11[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs11[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
 const ConnectorDef kInputs12[] = {
     {"InL", SignalType::Audio, ConnColor::Red, Bandwidth::Static},
     {"InR", SignalType::Audio, ConnColor::Red, Bandwidth::Static},
@@ -174,6 +202,16 @@ const ParamDef kParams13[] = {
     {"On/Off", 0, 1, 1, true, 7, {255, 255}, "OffOn", false, true, 255},
 };
 const std::uint8_t kEditOrder13[] = {0, 1, 3, 5, 6, 7, 2, 4};
+const ConnectorDef kInputs14[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs14[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams14[] = {
+    {"Drive", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder14[] = {0};
 const LabelDef kLabels15[] = {
     {0, 8, "In 1,In 2,In 3,In 4,In 5,In 6,In 7,In 8"},
 };
@@ -195,6 +233,16 @@ const ParamDef kParams15[] = {
     {"Source", 0, 7, 0, true, 64, {255, 255}, "sw_3_in", false, true, 0},
 };
 const std::uint8_t kEditOrder15[] = {0};
+const ConnectorDef kInputs16[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs16[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams16[] = {
+    {"Mix", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder16[] = {0};
 const ConnectorDef kInputs17[] = {
     {"Input", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
     {"Ctrl", SignalType::Control, ConnColor::BlueRed, Bandwidth::Dynamic},
@@ -506,6 +554,16 @@ const ParamDef kParams36[] = {
     {"Switch", 0, 1, 0, true, 3, {255, 255}, "OffOn", true, true, 0},
 };
 const std::uint8_t kEditOrder36[] = {0};
+const ConnectorDef kInputs37[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs37[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams37[] = {
+    {"Rate", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder37[] = {0};
 const ConnectorDef kInputs38[] = {
     {"In", SignalType::Logic, ConnColor::YellowOrange, Bandwidth::Dynamic},
     {"Time", SignalType::Control, ConnColor::BlueRed, Bandwidth::Dynamic},
@@ -521,6 +579,16 @@ const ParamDef kParams38[] = {
 const std::uint8_t kEditOrder38[] = {0, 1, 2};
 const ModeDef kModes38[] = {
     {"PulseMode", 0, 1, 0, 0, "PulseMode"},
+};
+const ConnectorDef kInputs39[] = {
+    {"A", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"B", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs39[] = {
+    {"Sum", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"Diff", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"Min", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"Max", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
 };
 const ConnectorDef kInputs40[] = {
     {"In1", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
@@ -937,6 +1005,17 @@ const ModeDef kModes64[] = {
     {"GateMode1", 0, 5, 0, 0, "GateMode"},
     {"GateMode2", 0, 5, 0, 0, "GateMode"},
 };
+const ConnectorDef kInputs65[] = {
+    {"Clk", SignalType::Logic, ConnColor::Yellow, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs65[] = {
+    {"CV", SignalType::Control, ConnColor::Blue, Bandwidth::Dynamic},
+    {"Gate", SignalType::Logic, ConnColor::Yellow, Bandwidth::Dynamic},
+};
+const ParamDef kParams65[] = {
+    {"Lock", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder65[] = {0};
 const ConnectorDef kInputs66[] = {
     {"In1", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
     {"In2", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
@@ -953,6 +1032,18 @@ const ParamDef kParams66[] = {
     {"Lin/Exp", 0, 2, 0, true, 169, {255, 255}, "ExpLin_2", false, true, 255},
 };
 const std::uint8_t kEditOrder66[] = {1, 0, 3, 2, 4};
+const ConnectorDef kInputs67[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs67[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"EOC", SignalType::Logic, ConnColor::Yellow, Bandwidth::Dynamic},
+};
+const ParamDef kParams67[] = {
+    {"Rise", 0, 127, 32, true, 0, {255, 255}, "Level_100", false, true, 255},
+    {"Fall", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder67[] = {0, 1};
 const ConnectorDef kInputs68[] = {
     {"Reset", SignalType::Logic, ConnColor::Yellow, Bandwidth::Static},
 };
@@ -984,6 +1075,18 @@ const std::uint8_t kEditOrder69[] = {0};
 const ModeDef kModes69[] = {
     {"DivMode", 0, 1, 0, 0, "ClkDivMode"},
 };
+const ConnectorDef kInputs70[] = {
+    {"Clk", SignalType::Logic, ConnColor::Yellow, Bandwidth::Dynamic},
+    {"Rst", SignalType::Logic, ConnColor::Yellow, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs70[] = {
+    {"Trig", SignalType::Logic, ConnColor::Yellow, Bandwidth::Dynamic},
+};
+const ParamDef kParams70[] = {
+    {"Steps", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+    {"Hits", 0, 127, 40, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder70[] = {0, 1};
 const ConnectorDef kInputs71[] = {
     {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
 };
@@ -1005,6 +1108,17 @@ const ParamDef kParams72[] = {
     {"Range", 0, 127, 0, true, 69, {255, 255}, "NoteRange", false, true, 255},
 };
 const std::uint8_t kEditOrder72[] = {0};
+const ConnectorDef kInputs73[] = {
+    {"Pitch", SignalType::Control, ConnColor::Blue, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs73[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams73[] = {
+    {"Tune", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+    {"Detune", 0, 127, 48, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder73[] = {0, 1};
 const ConnectorDef kInputs74[] = {
     {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
     {"Mod", SignalType::Control, ConnColor::BlueRed, Bandwidth::Dynamic},
@@ -1043,6 +1157,18 @@ const ParamDef kParams76[] = {
     {"Switch", 0, 1, 0, true, 3, {255, 255}, "OffOn", false, true, 0},
 };
 const std::uint8_t kEditOrder76[] = {0};
+const ConnectorDef kInputs77[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"CV", SignalType::Control, ConnColor::Blue, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs77[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams77[] = {
+    {"Cut", 0, 127, 80, true, 0, {255, 255}, "Level_100", false, true, 255},
+    {"Res", 0, 127, 48, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder77[] = {0, 1};
 const LabelDef kLabels78[] = {
     {0, 8, "Out 1,Out 2,Out 3,Out 4,Out 5,Out 6,Out 7,Out 8"},
 };
@@ -1081,6 +1207,18 @@ const ParamDef kParams79[] = {
     {"Source", 0, 3, 0, true, 64, {255, 255}, "sw_2_in", false, true, 255},
 };
 const std::uint8_t kEditOrder79[] = {0};
+const ConnectorDef kInputs80[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs80[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"-1", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+    {"-2", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams80[] = {
+    {"Mix", 0, 127, 64, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder80[] = {0};
 const ConnectorDef kInputs81[] = {
     {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
 };
@@ -1253,6 +1391,17 @@ const ParamDef kParams92[] = {
     {"On/Off", 0, 1, 1, true, 8, {255, 255}, "OffOn", false, true, 255},
 };
 const std::uint8_t kEditOrder92[] = {0, 1, 3, 4, 5, 2};
+const ConnectorDef kInputs93[] = {
+    {"In", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ConnectorDef kOutputs93[] = {
+    {"Out", SignalType::Audio, ConnColor::BlueRed, Bandwidth::Dynamic},
+};
+const ParamDef kParams93[] = {
+    {"Fdbk", 0, 127, 96, true, 0, {255, 255}, "Level_100", false, true, 255},
+    {"Damp", 0, 127, 32, true, 0, {255, 255}, "Level_100", false, true, 255},
+};
+const std::uint8_t kEditOrder93[] = {0, 1};
 const ConnectorDef kInputs94[] = {
     {"In", SignalType::Audio, ConnColor::Red, Bandwidth::Static},
 };
@@ -2967,6 +3116,7 @@ extern const std::size_t kCategoryCount;
 
 const ModuleDef kModules[] = {
     {1, ModuleKind::Module, "Keyboard", "Keyboard", 2, 0, true, false, 985, 986, {}, kOutputs1, {}, {}, "Per-voice keyboard signals from the G2's keys or MIDI in: Pitch, Gate, attack velocity (Lin and Exp), Release velocity and the bare Note value (without bend or glide). The usual source of an oscillator's pitch and an envelope's gate.", 8, {}, {}, 7, false},
+    {2, ModuleKind::Module, "WaveFold", "WaveFold", 2, 9, true, false, 2002, 0, kInputs2, kOutputs2, kParams2, {}, "G2X+ West-Coast 2-stage triangle wavefolder with Fold drive and DC Bias for even/odd harmonics.", 9, {}, kEditOrder2, 3, false},
     {3, ModuleKind::Module, "4-Out", "4 Outputs", 2, 0, true, true, 891, 886, kInputs3, {}, kParams3, {}, "Sends four mono signals out of the patch: to the four audio outputs, to the FX area or to the buses (Dest). Pad adds up to +18 dB of gain.", 1, {}, kEditOrder3, 7, false},
     {4, ModuleKind::Module, "2-Out", "2 Outputs", 2, 0, true, true, 890, 885, kInputs4, {}, kParams4, {}, "Sends a stereo pair out of the patch: to outputs 1/2 or 3/4, to FX 1/2 or 3/4 for the FX area, or to bus 1/2 or 3/4 (Dest). Pad adds up to +18 dB of gain.", 0, {}, kEditOrder4, 7, false},
     {5, ModuleKind::Module, "Invert", "Logic Inverter", 2, 13, true, false, 821, 820, kInputs5, kOutputs5, {}, {}, "Two logic inverters: each output is high when its input is low, and low when it is high.", 1, {}, {}, 7, false},
@@ -2974,9 +3124,13 @@ const ModuleDef kModules[] = {
     {7, ModuleKind::Module, "OscB", "Osc B", 5, 2, true, false, 721, 715, kInputs7, kOutputs7, kParams7, {}, "Oscillator with sine, triangle, saw, square and DualSaw waves, a modulatable Shape (pulse width), an FM input and hard sync. A flexible source for subtractive sounds.", 1, {}, kEditOrder7, 7, false},
     {8, ModuleKind::Module, "OscShpB", "Osc Shape B", 4, 2, true, false, 722, 716, kInputs8, kOutputs8, kParams8, kModes8, "Oscillator with shapable waveforms like OscShpA's, the waveform being set in the editor. Shape modulation, FM and hard sync.", 8, {}, kEditOrder8, 7, false},
     {9, ModuleKind::Module, "OscC", "Osc C", 3, 2, true, false, 723, 717, kInputs9, kOutputs9, kParams9, kModes9, "Oscillator with OscA's waveforms, the waveform being set in the editor rather than by a live control to save processing. Has pitch modulation, an FM input and hard sync.", 2, {}, kEditOrder9, 7, false},
+    {10, ModuleKind::Module, "LPG", "LPG", 2, 6, true, false, 2010, 0, kInputs10, kOutputs10, kParams10, {}, "G2X+ Buchla-style Low-Pass Gate: coupled 1-pole exponential low-pass filter and VCA.", 18, {}, kEditOrder10, 3, false},
+    {11, ModuleKind::Module, "Z1Delay", "Z1Delay", 2, 8, true, false, 2011, 0, kInputs11, kOutputs11, {}, {}, "G2X+ Sample-accurate 1-sample delay (z^-1) for Karplus-Strong, phase shifts, and custom filters.", 11, {}, {}, 3, false},
     {12, ModuleKind::Module, "Reverb", "Reverb", 3, 7, true, false, 829, 830, kInputs12, kOutputs12, kParams12, kModes12, "Stereo reverb with a choice of room types, decay Time, brightness (Bright) and a Mix knob balancing the direct and reverberated sound.", 10, {}, kEditOrder12, 7, false},
     {13, ModuleKind::Module, "OscString", "Osc String", 3, 2, true, false, 837, 838, kInputs13, kOutputs13, kParams13, {}, "Plucked-string model: a short audio burst on In excites a string tuned to the set pitch, with Decay and Damp setting the ring time and brightness. Feed it a noise burst for guitar, harp and similar sounds.", 19, {}, kEditOrder13, 7, false},
+    {14, ModuleKind::Module, "TanhDrive", "TanhDrive", 2, 9, true, false, 2014, 0, kInputs14, kOutputs14, kParams14, {}, "G2X+ Smooth cubic soft-clipping saturator (x - x^3/3) with 1x..5x input Drive.", 10, {}, kEditOrder14, 3, false},
     {15, ModuleKind::Module, "Sw8-1", "Switch 8-1", 4, 12, true, false, 795, 794, kInputs15, kOutputs15, kParams15, {}, "Picks one of eight inputs with buttons (Source). Ctrl outputs the choice as a value that the Mux modules' Ctrl inputs follow.", 6, kLabels15, kEditOrder15, 7, false},
+    {16, ModuleKind::Module, "RectMix", "RectMix", 2, 9, true, false, 2016, 0, kInputs16, kOutputs16, kParams16, {}, "G2X+ Continuous rectifier: Mix=0 dry, Mix=64 half-wave, Mix=127 full-wave octave doubler.", 11, {}, kEditOrder16, 3, false},
     {17, ModuleKind::Module, "ValSw1-2", "Value Switch 1-2", 2, 12, true, true, 765, 764, kInputs17, kOutputs17, kParams17, {}, "Sends its input to OutOn while the value at Ctrl is at or above the set Value, and to OutOff below it.", 14, {}, kEditOrder17, 7, false},
     {18, ModuleKind::Module, "X-Fade", "Cross Fader", 2, 11, true, false, 734, 749, kInputs18, kOutputs18, kParams18, {}, "Crossfades between In1 and In2 with the XFade knob and the Mod input, on a log or linear law. For morphing between two sounds or two modulations.", 17, {}, kEditOrder18, 7, false},
     {19, ModuleKind::Module, "Mix4-1B", "Mixer 4-1 B", 2, 11, true, false, 741, 756, kInputs19, kOutputs19, kParams19, {}, "Four-input mixer with a level knob per input and a chain input.", 6, {}, kEditOrder19, 7, false},
@@ -2997,7 +3151,9 @@ const ModuleDef kModules[] = {
     {34, ModuleKind::Module, "ShpExp", "Shape Exp", 2, 9, true, false, 987, 988, kInputs34, kOutputs34, kParams34, {}, "Exponential waveshaper: bends the signal with a power curve (x2 to x5), by an amount set with Shape and its modulation input. Adds harmonics to audio or reshapes control signals.", 3, {}, kEditOrder34, 7, false},
     {35, ModuleKind::Module, "Driver", "Driver", 3, -1, false, false, 997, 0, kInputs35, kOutputs35, kParams35, kModes35, "Internal module that cannot be placed in a patch; its Embouch and Stiffn controls suggest the exciter of a physical model.", 255, {}, {}, 7, false},
     {36, ModuleKind::Module, "SwOnOffM", "Switch On/Off Momentary", 2, 12, true, false, 376, 377, kInputs36, kOutputs36, kParams36, {}, "Momentary on/off switch: passes the input only while the button is held. Assigned to a panel button, it gives a manual trigger or gate.", 0, kLabels36, kEditOrder36, 7, false},
+    {37, ModuleKind::Module, "BitCrush", "BitCrush", 2, 9, true, false, 2037, 0, kInputs37, kOutputs37, kParams37, {}, "G2X+ Sample-rate decimation S&H bitcrusher for lo-fi aliasing and digital grit.", 12, {}, kEditOrder37, 3, false},
     {38, ModuleKind::Module, "Pulse", "Pulse", 2, 13, true, true, 825, 833, kInputs38, kOutputs38, kParams38, kModes38, "Outputs a logic pulse of a set length (Time, with a modulation input and three ranges) on the rising or falling edge of its input (mode). Turns gates into triggers, or lengthens short triggers.", 7, {}, kEditOrder38, 7, false},
+    {39, ModuleKind::Module, "MathOps", "MathOps", 2, 13, true, false, 2039, 0, kInputs39, kOutputs39, {}, {}, "G2X+ Precision analog computer: simultaneous (A+B)/2, (A-B)/2, min(A,B), and max(A,B).", 14, {}, {}, 3, false},
     {40, ModuleKind::Module, "Mix8-1B", "Mixer 8-1 B", 4, 11, true, false, 728, 729, kInputs40, kOutputs40, kParams40, {}, "Eight-input mixer with a level knob per input, a 0, -6 or -12 dB pad and a chain input.", 11, {}, kEditOrder40, 7, false},
     {41, ModuleKind::Module, "EnvH", "Envelope Hold", 2, 5, true, false, 686, 687, kInputs41, kOutputs41, kParams41, {}, "Hold envelope: on a Trig pulse the output goes to full level for the HldTime, then drops to zero. A timed gate, with a built-in VCA (In/Out).", 2, {}, kEditOrder41, 7, false},
     {42, ModuleKind::Module, "Delay", "Logic Delay", 2, 13, true, true, 824, 822, kInputs42, kOutputs42, kParams42, kModes42, "Delays the edges of a logic signal by the set Time (with a modulation input and three ranges): the rising edge, the falling edge or both, depending on the mode. Lengthens, shortens or offsets gates and triggers.", 8, {}, kEditOrder42, 7, false},
@@ -3023,16 +3179,22 @@ const ModuleDef kModules[] = {
     {62, ModuleKind::Module, "Overdrive", "Overdrive", 2, 9, true, false, 389, 391, kInputs62, kOutputs62, kParams62, {}, "Overdrive distortion: Drive (with a modulation input) pushes the signal into warm saturation, with four characters (Type) and symmetric or asymmetric shaping (Shape).", 1, {}, kEditOrder62, 7, false},
     {63, ModuleKind::Module, "Scratch", "Scratch", 3, 7, true, false, 1000, 999, kInputs63, kOutputs63, kParams63, {}, "Varispeed effect that imitates a tape or a record pushed back and forth: P Ratio (and its modulation input) sets the playback speed and direction.", 8, {}, kEditOrder63, 7, false},
     {64, ModuleKind::Module, "Gate", "Gate", 2, 13, true, false, 819, 818, kInputs64, kOutputs64, {}, kModes64, "Two logic gates, each combining two logic inputs with a selectable function: AND, NAND, OR, NOR, XOR or XNOR. For combining gates and triggers.", 0, {}, {}, 7, false},
+    {65, ModuleKind::Module, "Turing", "Turing", 2, 4, true, false, 2065, 0, kInputs65, kOutputs65, kParams65, {}, "G2X+ Music Thing Turing Machine: clocked random shift-register CV + Gate with Lock control.", 9, {}, kEditOrder65, 3, false},
     {66, ModuleKind::Module, "Mix2-1B", "Mixer 2-1 B", 2, 11, true, false, 740, 755, kInputs66, kOutputs66, kParams66, {}, "Two-input mixer with a level knob and an Inv (invert) button per input, and a chain input. Useful for adding or subtracting control signals.", 4, {}, kEditOrder66, 7, false},
+    {67, ModuleKind::Module, "Maths", "Maths", 2, 5, true, false, 2067, 0, kInputs67, kOutputs67, kParams67, {}, "G2X+ Dual-slope Rise/Fall slew limiter & function generator with End-of-Cycle gate.", 12, {}, kEditOrder67, 3, false},
     {68, ModuleKind::Module, "ClkGen", "Clock Generator", 4, 3, true, true, 684, 429, kInputs68, kOutputs68, kParams68, {}, "Clock source: logic pulses on every 16th and every 96th note at its own Tempo (with Swing), or following the master clock (Source). Also outputs ClkActive and a Sync pulse at a selectable interval. Drives sequencers and other clocked modules.", 6, {}, kEditOrder68, 7, false},
     {69, ModuleKind::Module, "ClkDiv", "Clock Divider", 2, 13, true, true, 420, 407, kInputs69, kOutputs69, kParams69, kModes69, "Clock divider: outputs one pulse for every n pulses on Clk (Divider, up to 128). In the gated mode the output pulses keep the width of the input pulses; in the toggled mode the output changes state each time, giving a square wave. Reset restarts the count.", 5, {}, kEditOrder69, 7, false},
+    {70, ModuleKind::Module, "Euclidean", "Euclidean", 2, 14, true, false, 2070, 0, kInputs70, kOutputs70, kParams70, {}, "G2X+ Bjorklund Euclidean rhythm generator / algorithmic clock divider.", 6, {}, kEditOrder70, 3, false},
     {71, ModuleKind::Module, "EnvFollow", "Envelope Follower", 2, 10, true, true, 709, 708, kInputs71, kOutputs71, kParams71, {}, "Follows the loudness of an audio signal and outputs it as a control signal, smoothed by Attack and Release. Lets one sound control another: auto-wah, ducking, dynamic filtering.", 11, {}, kEditOrder71, 7, false},
     {72, ModuleKind::Module, "NoteScaler", "Note Scaler", 2, 1, true, false, 411, 398, kInputs72, kOutputs72, kParams72, {}, "Scales a control signal in semitone units: Range sets how far the output can move. Sets how many notes a modulation, controller or sequence spans.", 4, {}, kEditOrder72, 7, false},
+    {73, ModuleKind::Module, "Supersaw", "Supersaw", 2, 2, true, false, 2073, 0, kInputs73, kOutputs73, kParams73, {}, "G2X+ 3-oscillator detuned JP-8000-style supersaw with Tune and Detune controls.", 25, {}, kEditOrder73, 3, false},
     {74, ModuleKind::Module, "WaveWrap", "Wave Wrapper", 2, 9, true, false, 382, 383, kInputs74, kOutputs74, kParams74, {}, "Wave wrapper: as the gain rises (WrpGain, with a modulation input) the signal folds back on itself instead of clipping, adding bright, complex harmonics.", 5, {}, kEditOrder74, 7, false},
     {75, ModuleKind::Module, "NoteQuant", "Note Quantizer", 2, 1, true, true, 412, 399, kInputs75, kOutputs75, kParams75, {}, "Scales the input by Range, then rounds it to steps of a set number of semitones (Notes). Turns smooth control signals into note values.", 0, {}, kEditOrder75, 7, false},
     {76, ModuleKind::Module, "SwOnOffT", "Switch On/Off Toggling", 2, 12, true, true, 799, 423, kInputs76, kOutputs76, kParams76, {}, "Latching on/off switch: passes or mutes the input. Assigned to a panel button, it switches parts of a patch in or out.", 1, kLabels76, kEditOrder76, 7, false},
+    {77, ModuleKind::Module, "Diode303", "Diode303", 2, 6, true, false, 2077, 0, kInputs77, kOutputs77, kParams77, {}, "G2X+ Acid TB-303-style 4-pole nonlinear diode ladder filter with Cutoff and Resonance.", 19, {}, kEditOrder77, 3, false},
     {78, ModuleKind::Module, "Sw1-8", "Switch 1-8", 4, 12, true, false, 773, 772, kInputs78, kOutputs78, kParams78, {}, "Sends its input to one of eight outputs, chosen with buttons (Dest). Ctrl outputs the choice as a value that the Mux modules' Ctrl inputs follow.", 11, kLabels78, kEditOrder78, 7, false},
     {79, ModuleKind::Module, "Sw4-1", "Switch 4-1", 3, 12, true, false, 779, 778, kInputs79, kOutputs79, kParams79, {}, "Picks one of four inputs with buttons (Source). Ctrl outputs the choice as a value that the Mux modules' Ctrl inputs follow.", 5, kLabels79, kEditOrder79, 7, false},
+    {80, ModuleKind::Module, "SubOct", "SubOct", 2, 2, true, false, 2080, 0, kInputs80, kOutputs80, kParams80, {}, "G2X+ Analog CMOS flip-flop -1 and -2 sub-octave square generator with wet/dry Mix.", 26, {}, kEditOrder80, 3, false},
     {81, ModuleKind::Module, "LevAmp", "Level Amplifier", 2, 10, true, true, 748, 763, kInputs81, kOutputs81, kParams81, {}, "Amplifies or attenuates a signal by Gain, on a linear or dB scale (Type). For scaling modulation amounts or boosting quiet signals.", 7, {}, kEditOrder81, 7, false},
     {82, ModuleKind::Module, "Rect", "Rectifier", 2, 9, true, true, 384, 385, kInputs82, kOutputs82, kParams82, {}, "Rectifier: keeps only the positive or the negative half of a signal, or folds all of it to one polarity (full wave). Raises audio by an octave, or makes a bipolar LFO unipolar.", 8, {}, kEditOrder82, 7, false},
     {83, ModuleKind::Module, "ShpStatic", "Shape Static", 2, 9, true, true, 386, 387, kInputs83, kOutputs83, kParams83, {}, "Fixed waveshaper with four curves (x2, x3 and their inverses). Adds harmonics to audio or changes the response of a control signal.", 7, {}, kEditOrder83, 7, false},
@@ -3045,6 +3207,7 @@ const ModuleDef kModules[] = {
     {90, ModuleKind::Module, "Sw1-2", "Switch 1-2", 2, 12, true, false, 767, 766, kInputs90, kOutputs90, kParams90, {}, "Sends its input to one of two outputs, chosen with buttons (Dest). Ctrl outputs the choice as a value that the Mux modules' Ctrl inputs follow.", 9, kLabels90, kEditOrder90, 7, false},
     {91, ModuleKind::Module, "FlipFlop", "Flip Flop", 2, 13, true, false, 817, 816, kInputs91, kOutputs91, {}, kModes91, "Logic flip-flop with Q and inverted (NotQ) outputs, working as a D-type or a set-reset flip-flop (mode). Res clears it. For latching events and dividing clocks by two.", 3, {}, {}, 7, false},
     {92, ModuleKind::Module, "FltClassic", "Filter Classic", 4, 6, true, false, 371, 370, kInputs92, kOutputs92, kParams92, {}, "Resonant lowpass filter in the style of classic analog synths, with a 12, 18 or 24 dB/oct slope, keyboard tracking (KBT) and two pitch modulation inputs.", 4, {}, kEditOrder92, 7, false},
+    {93, ModuleKind::Module, "CombDamp", "CombDamp", 2, 8, true, false, 2093, 0, kInputs93, kOutputs93, kParams93, {}, "G2X+ Damped micro-comb metallic resonator with Feedback and high-frequency Damping.", 12, {}, kEditOrder93, 3, false},
     {94, ModuleKind::Module, "StChorus", "Stereo Chorus", 3, 7, true, false, 836, 835, kInputs94, kOutputs94, kParams94, {}, "Stereo chorus: thickens a mono input into a wide stereo signal with detuned copies. Detune sets how far apart they drift, Amount how much of the effect is heard.", 0, {}, kEditOrder94, 7, false},
     {95, ModuleKind::PatchSettings, "Gain", "Gain", 0, -1, false, false, 0, 0, {}, {}, kParams95, {}, nullptr, 255, {}, kEditOrder95, 7, false},
     {96, ModuleKind::Module, "OscD", "Osc D", 2, 2, true, false, 720, 714, kInputs96, kOutputs96, kParams96, kModes96, "Light oscillator with the waveform set in the editor and a single Pitch input: no FM, sync or pitch modulation knob.", 3, {}, kEditOrder96, 7, false},
