@@ -148,6 +148,7 @@ private:
     class Overlay;
     void paintModules(juce::Graphics& g);
     void paintOverlay(juce::Graphics& g);
+    void paintHoverHud(juce::Graphics& g);
     void paintHints(juce::Graphics& g);
     HintMode hintMode_ = HintMode::None;
     void paintCables(juce::Graphics& g);
@@ -210,8 +211,12 @@ private:
     // focused morph group;
     // Module: moves the selection; Cable: patching; Band: rubber-band selection.
     // Bend: pulling a cable into shape.
-    enum class Drag { None, Value, Range, Module, Cable, Band, Bend };
+    enum class Drag { None, Value, Range, Module, Cable, Band, Bend, Pan };
     Drag drag_ = Drag::None;
+    juce::Point<int> panStartScreen_;
+    juce::Point<int> panStartView_;
+    juce::Point<int> hoverPos_;
+    bool hoverValid_ = false;
     bool pushed_ = false; // a push button is held
     Hit dragHit_;
     int dragStartValue_ = 0;

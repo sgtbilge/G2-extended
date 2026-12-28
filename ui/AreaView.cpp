@@ -427,27 +427,84 @@ void AreaView::paintOverlay(juce::Graphics& g)
             // Ghosts of the whole selection at the drop position.
             const auto cell = gridCell(dragPos_ - dragOffset_ + juce::Point<int>(kModuleWidth / 2, 0));
             const int dCol = cell.x - grabbed->col, dRow = cell.y - grabbed->row;
-            g.setColour(juce::Colours::white.withAlpha(0.3f));
+            const auto accent = juce::Colour(0xffe63244);
             for (const auto& m : doc_.patch().area(location_).modules)
-                if (isSelected(m.index))
-                    g.fillRoundedRectangle(ModulePainter::moduleBounds(m).translated(dCol * kModuleWidth, dRow * kRowHeight).toFloat(), 5.0f);
+                if (isSelected(m.index)) {
+                    const auto gr = ModulePainter::moduleBounds(m).translated(dCol * kModuleWidth, dRow * kRowHeight).toFloat();
+                    g.setColour(accent.withAlpha(0.18f));
+                    g.fillRoundedRectangle(gr, 6.0f);
+                    g.setColour(accent.withAlpha(0.85f));
+                    g.drawRoundedRectangle(gr.reduced(0.5f), 6.0f, 1.5f);
+                }
         }
     }
     if (drag_ == Drag::Band) {
         const auto band = juce::Rectangle<int>(dragHit_.local, dragPos_).toFloat();
-        g.setColour(juce::Colours::white.withAlpha(0.12f));
-        g.fillRect(band);
-        g.setColour(juce::Colours::white.withAlpha(0.6f));
-        g.drawRect(band, 1.0f);
+        const auto accent = juce::Colour(0xffe63244);
+        g.setColour(accent.withAlpha(0.14f));
+        g.fillRoundedRectangle(band, 3.0f);
+        g.setColour(accent.withAlpha(0.85f));
+        g.drawRoundedRectangle(band, 3.0f, 1.25f);
     }
     if (dropCell_) {
-        g.setColour(juce::Colours::white.withAlpha(0.3f));
-        g.fillRoundedRectangle(juce::Rectangle<int>(dropCell_->x * kModuleWidth, dropCell_->y * kRowHeight, kModuleWidth,
-                                                    dropRows_ * kRowHeight).toFloat(), 5.0f);
+        const auto accent = juce::Colour(0xffe63244);
+        const auto dr = juce::Rectangle<int>(dropCell_->x * kModuleWidth, dropCell_->y * kRowHeight, kModuleWidth,
+                                             dropRows_ * kRowHeight).toFloat();
+        g.setColour(accent.withAlpha(0.18f));
+        g.fillRoundedRectangle(dr, 6.0f);
+        g.setColour(accent.withAlpha(0.85f));
+        g.drawRoundedRectangle(dr.reduced(0.5f), 6.0f, 1.5f);
     }
     paintLiveLeds(g);
     paintCables(g);
     paintHints(g);
+    paintHoverHud(g);
+}
+
+void AreaView::paintHoverHud(juce::Graphics& g)
+{
+    juce::String text;
+    juce::Point<int> anchor = drag_ != Drag::None ? dragPos_ : hoverPos_;
+    if (drag_ == Drag::Cable && cableFrom_) {
+        if (const auto target = jackAt(dragPos_)) {
+            if (const auto tc = jackCentre(*target)) {
+                g.setColour(juce::Colour(0xffe63244).withAlpha(0.35f));
+                g.fillEllipse(tc->x - 10.0f, tc->y - 10.0f, 20.0f, 20.0f);
+                g.setColour(juce::Colour(0xffff6a78));
+                g.drawEllipse(tc->x - 8.5f, tc->y - 8.5f, 17.0f, 17.0f, 1.8f);
+            }
+            text = jackName(*cableFrom_) + "  ->  " + jackName(*target);
+        } else {
+            text = jackName(*cableFrom_) + "  ->  ...";
+        }
+    } else if (drag_ == Drag::Value && dragHit_.module && dragHit_.element) {
+        text = describe(dragHit_);
+    } else if (drag_ == Drag::None && hoverValid_ && hover_.module && hover_.element
+               && (ModulePainter::isJack(*hover_.element) || isEditable(*hover_.element))) {
+        text = describe(hover_);
+    }
+    if (text.isEmpty())
+        return;
+    const juce::Font f(juce::FontOptions(11.5f, juce::Font::bold));
+    const int tw = juce::GlyphArrangement::getStringWidthInt(f, text);
+    const int pw = tw + 16, ph = 20;
+    int x = anchor.x + 14;
+    int y = anchor.y - ph - 10;
+    if (x + pw > getWidth() - 6)
+        x = std::max(6, anchor.x - pw - 12);
+    if (y < 6)
+        y = anchor.y + 18;
+    const auto pill = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y),
+                                             static_cast<float>(pw), static_cast<float>(ph));
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.fillRoundedRectangle(pill.translated(0.0f, 1.5f), 5.0f);
+    g.setColour(juce::Colour(0xeb161920));
+    g.fillRoundedRectangle(pill, 5.0f);
+    g.setColour(juce::Colour(0xff4a5162));
+    g.drawRoundedRectangle(pill.reduced(0.5f), 5.0f, 1.0f);
+    g.setColour(juce::Colour(0xfff0f3f8));
+    g.setFont(f);
+    g.drawText(text, pill.reduced(8.0f, 0.0f), juce::Justification::centredLeft, false);
 }
 
 void AreaView::setHintMode(HintMode mode)
@@ -893,11 +950,15 @@ void AreaView::highlightCable(std::optional<g2::Cable> cable)
 
 void AreaView::mouseMove(const juce::MouseEvent& e)
 {
+    hoverPos_ = e.getPosition();
+    hoverValid_ = true;
     const auto h = hitAt(e.getPosition());
-    if (h.module != hover_.module || h.element != hover_.element) {
+    const bool changed = (h.module != hover_.module || h.element != hover_.element);
+    if (changed) {
         hover_ = h;
         modules_->repaint();
     }
+    overlay_->repaint();
     if (const auto bent = bendPointAt(e.getPosition())) {
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         status(describeCable(*bent) + "  (drag the bend point to move it, double-click to remove it)");
@@ -912,14 +973,16 @@ void AreaView::mouseMove(const juce::MouseEvent& e)
                                                     : "  (click to select, double-click to add a bend point)"));
         return;
     }
-    setMouseCursor(juce::MouseCursor::NormalCursor);
+    setMouseCursor(onControl ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     status(describe(h));
 }
 
 void AreaView::mouseExit(const juce::MouseEvent&)
 {
     hover_ = {};
+    hoverValid_ = false;
     modules_->repaint();
+    overlay_->repaint();
 }
 
 void AreaView::mouseDown(const juce::MouseEvent& e)
@@ -930,6 +993,16 @@ void AreaView::mouseDown(const juce::MouseEvent& e)
     dragPos_ = e.getPosition();
     dragHit_ = hitAt(e.getPosition());
     drag_ = Drag::None;
+    // Standard patcher pan: Middle-mouse drag anywhere, or Option/Alt + left-drag on empty canvas.
+    if (e.mods.isMiddleButtonDown() || (!dragHit_.module && e.mods.isAltDown() && e.mods.isLeftButtonDown())) {
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>()) {
+            panStartScreen_ = e.getScreenPosition();
+            panStartView_ = vp->getViewPosition();
+            drag_ = Drag::Pan;
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+    }
     // Bend points come first: drag one to move it.
     if (const auto bent = bendPointAt(e.getPosition())) {
         highlightCable(bent);
@@ -1097,6 +1170,13 @@ void AreaView::mouseDrag(const juce::MouseEvent& e)
 {
     dragPos_ = e.getPosition();
     switch (drag_) {
+    case Drag::Pan: {
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>()) {
+            const auto delta = e.getScreenPosition() - panStartScreen_;
+            vp->setViewPosition(panStartView_.x - delta.x, panStartView_.y - delta.y);
+        }
+        return;
+    }
     case Drag::Value: {
         const auto* m = doc_.patch().area(location_).find(dragHit_.module);
         if (!m)
@@ -1108,6 +1188,7 @@ void AreaView::mouseDrag(const juce::MouseEvent& e)
         const int steps = (e.getMouseDownY() - e.y) / perStep;
         setValue(dragHit_, juce::jlimit(0, max, dragStartValue_ + steps), true);
         status(describe(dragHit_));
+        overlay_->repaint();
         break;
     }
     case Drag::Range: {
@@ -1244,6 +1325,10 @@ void AreaView::mouseUp(const juce::MouseEvent& e)
     }
     const Drag drag = std::exchange(drag_, Drag::None);
     doc_.endCoalescing();
+    if (drag == Drag::Pan) {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
     // A held jack's chain is lit only while it is held (CPanel::HoleRelease).
     const bool move = std::exchange(moveDrag_, false) || moveKeyDown(e.mods);
     if (!heldChain_.empty()) {
@@ -1340,9 +1425,13 @@ void AreaView::mouseDoubleClick(const juce::MouseEvent& e)
         toggleBendPoint(*cable, e.position);
         return;
     }
-    // A knob: by default the double-click drags the morph range (mouseDown);
-    // resetting to the default value is G2fresh's opt-in.
-    if (!h.element || h.element->kind != "Knob" || knobDoubleClick() != KnobDoubleClick::Reset)
+    // Double-click empty canvas: quick-insert module menu right at cursor.
+    if (!h.module) {
+        showBackgroundMenu(e.getPosition());
+        return;
+    }
+    // Double-click a knob: reset to default value (standard patcher convention).
+    if (!h.element || h.element->kind != "Knob")
         return;
     const auto* m = doc_.patch().area(location_).find(h.module);
     const auto* def = m ? m->def() : nullptr;
@@ -1358,9 +1447,12 @@ void AreaView::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
 
 void AreaView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (e.mods.isCommandDown()) {
-        if (onZoom && w.deltaY != 0.0f)
-            onZoom(w.deltaY > 0 ? 1.1f : 1.0f / 1.1f, e.getPosition());
+    // Standard patcher zoom: Cmd + wheel OR Option/Alt + wheel zooms smoothly around cursor.
+    if (e.mods.isCommandDown() || e.mods.isAltDown()) {
+        if (onZoom && w.deltaY != 0.0f) {
+            const float factor = std::pow(1.12f, std::clamp(w.deltaY * 4.0f, -3.0f, 3.0f));
+            onZoom(factor, e.getPosition());
+        }
         return;
     }
     // The original's wheel only scrolls (CScrollViewEx::DoMouseWheel);
