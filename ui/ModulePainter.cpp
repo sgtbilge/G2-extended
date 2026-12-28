@@ -723,16 +723,16 @@ void ModulePainter::paintElement(juce::Graphics& g, const ModuleContext& c, cons
     // Text, Line, Symbol and Bitmap are part of the face bitmap.
 }
 
-// ---- Modern look: everything drawn as vectors -------------------------------
+// ---- Modern look: refined dark Nord-inspired studio hardware vectors --------
 
 namespace {
 
-const juce::Colour kInk(0xff2b2d33);        // labels and pointers
-const juce::Colour kSubtle(0xff8a8f99);     // decorative lines
-const juce::Colour kControl(0xfffafafb);    // knob caps, buttons
-const juce::Colour kControlEdge(0xffa3a8b2);
-const juce::Colour kAccent(0xff3478d4);     // values, active buttons
-const juce::Colour kHighlight(0xffff8c1a);  // hovered control
+const juce::Colour kInk(0xffe4e8f0);        // crisp light-silver labels and pointers
+const juce::Colour kSubtle(0xff5a6170);     // subtle silkscreen lines
+const juce::Colour kControl(0xff343844);    // sculpted dark knob caps & buttons
+const juce::Colour kControlEdge(0xff4c5262);
+const juce::Colour kAccent(0xffe02c3d);     // Nord crimson active values & buttons
+const juce::Colour kHighlight(0xffff8c2a);  // hovered control highlight
 
 juce::Colour categoryColour(const g2::db::ModuleDef* def)
 {
@@ -743,11 +743,13 @@ juce::Colour categoryColour(const g2::db::ModuleDef* def)
     return juce::Colour(c.r, c.g, c.b);
 }
 
-void roundedButton(juce::Graphics& g, juce::Rectangle<float> r, bool on, bool highlighted, float radius = 3.0f)
+void roundedButton(juce::Graphics& g, juce::Rectangle<float> r, bool on, bool highlighted, float radius = 3.5f)
 {
-    g.setColour(on ? kAccent : kControl);
+    const auto topC = on ? kAccent.brighter(0.12f) : kControl.brighter(0.08f);
+    const auto botC = on ? kAccent.darker(0.18f) : kControl.darker(0.12f);
+    g.setGradientFill(juce::ColourGradient(topC, r.getTopLeft(), botC, r.getBottomLeft(), false));
     g.fillRoundedRectangle(r, radius);
-    g.setColour(highlighted ? kHighlight : on ? kAccent.darker(0.3f) : kControlEdge);
+    g.setColour(highlighted ? kHighlight : on ? kAccent.brighter(0.25f) : kControlEdge);
     g.drawRoundedRectangle(r.reduced(0.5f), radius, highlighted ? 1.5f : 1.0f);
 }
 
@@ -790,25 +792,32 @@ void ModulePainter::paintModern(juce::Graphics& g, const ModuleContext& c, const
     const auto body = moduleBounds(c.module).withZeroOrigin().toFloat().reduced(1.5f, 1.0f);
     const auto accent = categoryColour(def);
 
-    // Body: soft vertical gradient, rounded corners, hairline border.
-    // Default modules are light grey; a module colour tints the body.
-    const auto top = c.module.color == 0 ? juce::Colour(0xffeef0f3)
-                                         : moduleColour(c.module.color).interpolatedWith(juce::Colours::white, 0.55f);
-    const auto bottom = c.module.color == 0 ? juce::Colour(0xffdfe2e7)
-                                            : moduleColour(c.module.color).interpolatedWith(juce::Colours::white, 0.35f);
+    // Subtle elevation shadow beneath module card
+    g.setColour(juce::Colours::black.withAlpha(0.38f));
+    g.fillRoundedRectangle(body.translated(0.0f, 1.5f), 6.0f);
+
+    // Dark anodized charcoal faceplate (or tastefully tinted when user assigns a module colour)
+    const auto top = c.module.color == 0 ? juce::Colour(0xff2d313b)
+                                         : moduleColour(c.module.color).interpolatedWith(juce::Colour(0xff252830), 0.72f);
+    const auto bottom = c.module.color == 0 ? juce::Colour(0xff22252d)
+                                            : moduleColour(c.module.color).interpolatedWith(juce::Colour(0xff1b1e24), 0.78f);
     g.setGradientFill(juce::ColourGradient(top, 0.0f, body.getY(), bottom, 0.0f, body.getBottom(), false));
-    g.fillRoundedRectangle(body, 5.0f);
-    // Category accent along the top edge.
+    g.fillRoundedRectangle(body, 6.0f);
+
+    // Header strip + vivid category accent bar
     {
         juce::Graphics::ScopedSaveState state(g);
         juce::Path clip;
-        clip.addRoundedRectangle(body, 5.0f);
+        clip.addRoundedRectangle(body, 6.0f);
         g.reduceClipRegion(clip);
+        g.setColour(juce::Colours::black.withAlpha(0.22f));
+        g.fillRect(body.withHeight(14.5f));
         g.setColour(accent);
         g.fillRect(body.withHeight(2.5f));
     }
-    g.setColour(juce::Colour(0xff9ea3ad));
-    g.drawRoundedRectangle(body, 5.0f, 1.0f);
+    // Crisp 1px top highlight & subtle outer hairline
+    g.setColour(juce::Colour(0xff424856));
+    g.drawRoundedRectangle(body, 6.0f, 1.0f);
 
     paintReplaceButton(g, c);
     g.setColour(kInk);
@@ -908,38 +917,53 @@ void ModulePainter::paintModernElement(juce::Graphics& g, const ModuleContext& c
         const float radius = size * 0.5f;
         const float start = juce::degreesToRadians(-135.0f);
         const float angle = start + juce::degreesToRadians(270.0f) * static_cast<float>(val) / static_cast<float>(max);
-        // Track and value arc.
+        // Track and glowing value arc.
         juce::Path track, arc;
-        track.addCentredArc(centre.x, centre.y, radius - 1.0f, radius - 1.0f, 0.0f, start, -start, true);
-        arc.addCentredArc(centre.x, centre.y, radius - 1.0f, radius - 1.0f, 0.0f, start, angle, true);
-        g.setColour(juce::Colour(0xffc4c8cf));
-        g.strokePath(track, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        track.addCentredArc(centre.x, centre.y, radius - 0.8f, radius - 0.8f, 0.0f, start, -start, true);
+        arc.addCentredArc(centre.x, centre.y, radius - 0.8f, radius - 0.8f, 0.0f, start, angle, true);
+        g.setColour(juce::Colour(0xff14161b));
+        g.strokePath(track, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.setColour(highlighted ? kHighlight : ring);
-        g.strokePath(arc, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        // Cap and pointer.
-        const float cap = radius - 3.5f;
-        g.setColour(group >= 0 ? morphColour(group).brighter(0.35f) : kControl);
-        g.fillEllipse(centre.x - cap, centre.y - cap, cap * 2.0f, cap * 2.0f);
-        g.setColour(kControlEdge);
-        g.drawEllipse(centre.x - cap, centre.y - cap, cap * 2.0f, cap * 2.0f, 1.0f);
-        g.setColour(kInk);
-        g.drawLine(centre.x + (cap * 0.25f) * std::sin(angle), centre.y - (cap * 0.25f) * std::cos(angle),
-                   centre.x + (cap - 1.0f) * std::sin(angle), centre.y - (cap - 1.0f) * std::cos(angle), 1.8f);
+        g.strokePath(arc, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        // Sculpted metallic rotary cap & crisp pointer.
+        const float cap = radius - 3.3f;
+        const auto capRect = juce::Rectangle<float>(centre.x - cap, centre.y - cap, cap * 2.0f, cap * 2.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillEllipse(capRect.translated(0.0f, 1.0f));
+        const auto capBase = group >= 0 ? morphColour(group).darker(0.15f) : kControl;
+        g.setGradientFill(juce::ColourGradient(capBase.brighter(0.22f), capRect.getTopLeft(),
+                                               capBase.darker(0.28f), capRect.getBottomRight(), false));
+        g.fillEllipse(capRect);
+        g.setColour(juce::Colours::white.withAlpha(0.18f));
+        g.drawEllipse(capRect.reduced(0.4f), 0.9f);
+        g.setColour(highlighted ? kHighlight : juce::Colour(0xfff5f7fa));
+        g.drawLine(centre.x + (cap * 0.22f) * std::sin(angle), centre.y - (cap * 0.22f) * std::cos(angle),
+                   centre.x + (cap - 0.8f) * std::sin(angle), centre.y - (cap - 0.8f) * std::cos(angle), 1.8f);
         drawMorphRange(g, morph, centre, radius + 1.5f, val, max, 2.6f);
         return;
     }
     if (isJack(e)) {
         const auto colour = jackColour(c, e);
         const auto jr = r.reduced(0.5f);
-        if (e.kind == "Output") {
-            g.setColour(colour);
+        // Subtle metallic outer rim + colour-coded nut ring
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        if (e.kind == "Output")
+            g.fillRoundedRectangle(jr.translated(0.0f, 0.8f), 3.5f);
+        else
+            g.fillEllipse(jr.translated(0.0f, 0.8f));
+        g.setColour(colour);
+        if (e.kind == "Output")
             g.fillRoundedRectangle(jr, 3.5f);
-        } else {
-            g.setColour(colour);
+        else
             g.fillEllipse(jr);
-        }
-        g.setColour(juce::Colour(0xff1d1f24));
-        g.fillEllipse(jr.reduced(3.5f));
+        g.setColour(juce::Colours::white.withAlpha(0.22f));
+        if (e.kind == "Output")
+            g.drawRoundedRectangle(jr.reduced(0.4f), 3.2f, 0.8f);
+        else
+            g.drawEllipse(jr.reduced(0.4f), 0.8f);
+        // Recessed socket bore
+        g.setColour(juce::Colour(0xff121418));
+        g.fillEllipse(jr.reduced(3.3f));
         paintPlug(g, c, e, jr.reduced(2.5f), colour);
         if (highlighted) {
             g.setColour(kHighlight);
@@ -951,11 +975,12 @@ void ModulePainter::paintModernElement(juce::Graphics& g, const ModuleContext& c
         return;
     }
     if (e.kind == "TextField") {
-        g.setColour(juce::Colours::white);
+        // Dark recessed OLED/LCD parameter readout
+        g.setColour(juce::Colour(0xff14171d));
         g.fillRoundedRectangle(r, 3.0f);
-        g.setColour(juce::Colour(0xffc3c7ce));
+        g.setColour(juce::Colour(0xff383e4b));
         g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, 1.0f);
-        centredText(g, r.reduced(2.0f, 0.0f), valueText(c, e), kInk);
+        centredText(g, r.reduced(2.0f, 0.0f), valueText(c, e), juce::Colour(0xffdce4f0));
         return;
     }
     if (e.kind == "ButtonText" || e.kind == "TextEdit") {

@@ -381,11 +381,14 @@ juce::String AreaView::describe(const Hit& h) const
 
 void AreaView::paint(juce::Graphics& g)
 {
-    // Slightly different tints tell the voice area and the FX area apart.
+    // Deep studio rack canvas with subtle column rails & U-row ticks (VA vs FX tint).
     const bool fx = location_ == g2::Location::Fx;
-    const auto base = fx ? juce::Colour(0xff38333f) : juce::Colour(0xff313840);
+    const auto base = fx ? juce::Colour(0xff1e1a24) : juce::Colour(0xff171a20);
     g.fillAll(base);
-    g.setColour(base.brighter(0.08f));
+    g.setColour(juce::Colours::white.withAlpha(0.035f));
+    for (int y = kRowHeight; y < getHeight(); y += kRowHeight)
+        g.drawHorizontalLine(y, 0.0f, static_cast<float>(getWidth()));
+    g.setColour(juce::Colours::white.withAlpha(0.065f));
     for (int x = kModuleWidth; x < getWidth(); x += kModuleWidth)
         g.drawVerticalLine(x, 0.0f, static_cast<float>(getHeight()));
 }
@@ -404,11 +407,15 @@ void AreaView::paintModules(juce::Graphics& g)
             ModulePainter::paint(g, c, hover_.module == m.index ? hover_.element : nullptr);
         }
         if (isSelected(m.index)) {
-            g.setColour(juce::Colours::white);
-            if (c.look == Look::Modern)
-                g.drawRoundedRectangle(b.toFloat().reduced(0.5f), 6.0f, 2.0f);
-            else
+            if (c.look == Look::Modern) {
+                g.setColour(juce::Colour(0xffe63244).withAlpha(0.30f));
+                g.drawRoundedRectangle(b.toFloat().expanded(1.0f), 7.0f, 3.0f);
+                g.setColour(juce::Colour(0xffe63244));
+                g.drawRoundedRectangle(b.toFloat().reduced(0.5f), 6.0f, 1.8f);
+            } else {
+                g.setColour(juce::Colours::white);
                 g.drawRect(b, 2);
+            }
         }
     }
 }
@@ -702,19 +709,23 @@ void AreaView::paintCable(juce::Graphics& g, juce::Point<float> a, juce::Point<f
         g.strokePath(path, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
                      juce::AffineTransform::translation(-0.3f, -0.3f));
     } else {
-        // Modern: a hanging cable (cubic curve with gravity), soft shadow, a
-        // glossy tube and plugs.
-        g.setColour(juce::Colours::black.withAlpha(0.28f));
-        g.strokePath(path, juce::PathStrokeType(4.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
-                     juce::AffineTransform::translation(0.8f, 1.8f));
-        g.setColour(c.darker(0.25f));
-        g.strokePath(path, juce::PathStrokeType(3.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(c.brighter(0.45f).withAlpha(0.55f));
-        g.strokePath(path, juce::PathStrokeType(1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
-                     juce::AffineTransform::translation(-0.4f, -0.6f));
+        // Modern: hanging patch cord with soft drop shadow, rich colour core,
+        // specular tube sheen, and metallic plug collars.
+        g.setColour(juce::Colours::black.withAlpha(0.42f));
+        g.strokePath(path, juce::PathStrokeType(5.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                     juce::AffineTransform::translation(1.0f, 2.2f));
+        g.setColour(c.darker(0.32f));
+        g.strokePath(path, juce::PathStrokeType(3.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(c.brighter(0.10f));
+        g.strokePath(path, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(juce::Colours::white.withAlpha(0.38f));
+        g.strokePath(path, juce::PathStrokeType(0.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                     juce::AffineTransform::translation(-0.4f, -0.7f));
         for (auto p : {a, b}) {
-            g.setColour(c.darker(0.5f));
-            g.fillEllipse(p.x - 3.0f, p.y - 3.0f, 6.0f, 6.0f);
+            g.setColour(juce::Colour(0xff14161b));
+            g.fillEllipse(p.x - 3.8f, p.y - 3.8f, 7.6f, 7.6f);
+            g.setColour(c.brighter(0.15f));
+            g.fillEllipse(p.x - 2.6f, p.y - 2.6f, 5.2f, 5.2f);
         }
     }
     // A bent cable shows its bend point, which can be dragged.

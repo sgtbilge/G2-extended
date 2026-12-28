@@ -48,17 +48,20 @@ constexpr float kVarX[8] = {105, 213, 320, 428, 537, 645, 753, 861};
 constexpr float kPageY[5][2] = {{325, 367}, {398, 440}, {470, 512}, {542, 584}, {616, 658}};
 constexpr float kLcdX[4] = {0, 400, 803, 1210};
 
-// G2fresh's own look, not Clavia's: graphite surfaces, one cyan accent for what lights up, dark displays with
-// light characters, flat keys and buttons. The layout is the instrument's; the colours are not.
-const juce::Colour kBody{0xff17191d},   // around the panel and the keyboard (the red body on the instrument)
-    kNavy{0xff0f1114},                   // the panel's frame
-    kCheek{0xff1f2227},                  // the controllers' side
-    kPanel{0xff2a2e35},                  // the panel
-    kInset{0xff23272d},                  // its grouped areas
-    kLcdLit{0xff0b0f13}, kLcdOff{0xff14171b}, kLcdInk{0xff9fe8ff}, kBezel{0xff07080a},
-    kButton{0xff3a3f47}, kStore{0xffe0604f}, kLedOff{0xff3b4048}, kLedOn{0xff38d6ff},
-    kText{0xffd3d7de}, kSubText{0xff7e8795}, kKnobRing{0xff1b1e23}, kSegment{0xff343940}, kKnobCap{0xff464c55},
-    kWood{0xff8a929e}, kStone{0xff5c636e}, kGreen{0xff38d6ff};
+// Authentic Nord Modular G2X hardware palette (sampled from production G2X photos):
+// Nord Red chassis, deep matte slate-indigo surround & cheek, anodized warm silver-grey plates,
+// chartreuse-green backlit 16x2 LCDs, crimson-red LED rings, birch wood Pitch Stick, and stone wheels.
+const juce::Colour kBody{0xffc6192b},    // Nord Red chassis
+    kBodyLight{0xffd92335},              // top studio highlight on Nord Red
+    kBodyDark{0xff9f1120},               // bottom edge shadow on Nord Red
+    kNavy{0xff2c2d42},                   // deep slate-indigo panel surround
+    kCheek{0xff2e2f44},                  // left-hand controller cheek
+    kPanel{0xffa4a8ad},                  // anodized warm silver-grey faceplate
+    kInset{0xff8f949a},                  // slightly darker recessed section wells
+    kLcdLit{0xffb7dc38}, kLcdOff{0xff697834}, kLcdInk{0xff182206}, kBezel{0xff1c1e22},
+    kButton{0xff2b2d32}, kStore{0xffd9382e}, kLedOff{0xff4a2026}, kLedOn{0xffff2234},
+    kText{0xff181a1f}, kSubText{0xff1c2d6e}, kKnobRing{0xff222429}, kSegment{0xff3d252a}, kKnobCap{0xff26282e},
+    kWood{0xffc8863c}, kStone{0xffb6b4ac}, kGreen{0xff48f038};
 
 enum class Style { Normal, Red, Light };
 
@@ -177,49 +180,79 @@ std::vector<LabelSpec> labels()
 
 void drawButton(juce::Graphics& g, juce::Rectangle<float> r, Style style, bool down)
 {
-    const float corner = std::min(r.getWidth(), r.getHeight()) * 0.28f;
-    auto face = style == Style::Red ? kStore : style == Style::Light ? juce::Colour(0xff5a616c) : kButton;
-    g.setColour(down ? face.darker(0.35f) : face);
+    const float corner = std::min(r.getWidth(), r.getHeight()) * 0.24f;
+    auto face = style == Style::Red ? kStore : style == Style::Light ? juce::Colour(0xffc6cacf) : kButton;
+    // Recessed bezel shadow
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.fillRoundedRectangle(r.expanded(2.5f).translated(0.0f, 1.5f), corner + 1.5f);
+    // Tactile top-to-bottom button shading
+    const auto topCol = down ? face.darker(0.35f) : face.brighter(0.16f);
+    const auto botCol = down ? face.darker(0.45f) : face.darker(0.18f);
+    g.setGradientFill(juce::ColourGradient(topCol, r.getTopLeft(), botCol, r.getBottomLeft(), false));
     g.fillRoundedRectangle(r, corner);
-    g.setColour(down ? kLedOn : juce::Colours::white.withAlpha(0.08f));
-    g.drawRoundedRectangle(r.reduced(1.5f), corner, down ? 3.0f : 2.0f);
+    g.setColour(down ? kLedOn.withAlpha(0.8f) : juce::Colours::white.withAlpha(style == Style::Light ? 0.35f : 0.14f));
+    g.drawRoundedRectangle(r.reduced(1.5f), corner, down ? 3.0f : 1.5f);
 }
 
 void drawLed(juce::Graphics& g, juce::Point<float> c, float level, float radius)
 {
-    g.setColour(kLedOff.interpolatedWith(kLedOn, std::clamp(level, 0.0f, 1.0f)));
-    g.fillEllipse(juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c));
-    if (level > 0.05f) {
-        g.setColour(kLedOn.withAlpha(0.35f * level));
-        g.fillEllipse(juce::Rectangle<float>(radius * 3.4f, radius * 3.4f).withCentre(c));
+    const float lv = std::clamp(level, 0.0f, 1.0f);
+    if (lv > 0.05f) {
+        // Warm crimson hardware LED bloom
+        g.setColour(kLedOn.withAlpha(0.22f * lv));
+        g.fillEllipse(juce::Rectangle<float>(radius * 4.4f, radius * 4.4f).withCentre(c));
+        g.setColour(kLedOn.withAlpha(0.45f * lv));
+        g.fillEllipse(juce::Rectangle<float>(radius * 2.9f, radius * 2.9f).withCentre(c));
     }
-    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.setColour(kLedOff.interpolatedWith(kLedOn, lv));
+    g.fillEllipse(juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c));
+    if (lv > 0.2f) {
+        g.setColour(juce::Colour(0xffffd8dc).withAlpha(0.75f * lv));
+        g.fillEllipse(juce::Rectangle<float>(radius * 0.7f, radius * 0.7f).withCentre(c.translated(-radius * 0.25f, -radius * 0.25f)));
+    }
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
     g.drawEllipse(juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c), 1.5f);
 }
 
-// A pot or encoder cap: a flat dark disc with a thin rim, and an accent pointer at `angle` (radians, 0 = up,
-// clockwise) for the pots.
+// A hardware knurled pot or encoder cap with 3D bevel, grip ticks, and crisp pointer.
 void drawCap(juce::Graphics& g, juce::Point<float> c, float radius, std::optional<float> angle)
 {
     auto r = juce::Rectangle<float>(radius * 2, radius * 2).withCentre(c);
-    g.setColour(juce::Colours::black.withAlpha(0.35f));
-    g.fillEllipse(r.translated(0, radius * 0.06f));
-    g.setGradientFill(juce::ColourGradient(kKnobCap.brighter(0.15f), r.getTopLeft(), kKnobCap.darker(0.25f), r.getBottomRight(), false));
+    g.setColour(juce::Colours::black.withAlpha(0.48f));
+    g.fillEllipse(r.translated(0, radius * 0.12f));
+    g.setGradientFill(juce::ColourGradient(kKnobCap.brighter(0.22f), r.getTopLeft(), kKnobCap.darker(0.35f), r.getBottomRight(), false));
     g.fillEllipse(r);
-    g.setColour(juce::Colours::white.withAlpha(0.1f));
+    // Subtle top cap dish
+    const auto inner = r.reduced(radius * 0.22f);
+    g.setGradientFill(juce::ColourGradient(kKnobCap.darker(0.15f), inner.getTopLeft(), kKnobCap.brighter(0.12f), inner.getBottomRight(), false));
+    g.fillEllipse(inner);
+    g.setColour(juce::Colours::white.withAlpha(0.16f));
     g.drawEllipse(r.reduced(1.5f), 2.0f);
     if (angle) {
-        g.setColour(kLedOn);
-        g.drawLine({c.getPointOnCircumference(radius * 0.35f, *angle), c.getPointOnCircumference(radius * 0.85f, *angle)}, radius * 0.1f);
+        g.setColour(juce::Colour(0xfff2f4f7));
+        g.drawLine({c.getPointOnCircumference(radius * 0.25f, *angle), c.getPointOnCircumference(radius * 0.88f, *angle)}, radius * 0.11f);
     }
 }
 
 void drawDisplay(juce::Graphics& g, juce::Rectangle<float> bezel, juce::Rectangle<float> lcd, const PanelDisplay& d, bool lit)
 {
+    // Recessed dark plastic bezel
     g.setColour(kBezel);
-    g.fillRect(bezel);
-    g.setColour(lit ? kLcdLit : kLcdOff); // backlit while the G2 runs
-    g.fillRect(lcd);
+    g.fillRoundedRectangle(bezel, 6.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.drawRoundedRectangle(bezel.reduced(1.5f), 5.0f, 2.0f);
+    // Chartreuse-green backlit LCD with warm centre glow
+    if (lit) {
+        g.setGradientFill(juce::ColourGradient(kLcdLit.brighter(0.14f), lcd.getCentre(),
+                                               kLcdLit.darker(0.12f), lcd.getTopLeft(), true));
+    } else {
+        g.setColour(kLcdOff);
+    }
+    g.fillRoundedRectangle(lcd, 2.5f);
+    // Subtle inner shadow at top of LCD glass
+    g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(0.24f), lcd.getTopLeft(),
+                                           juce::Colours::transparentBlack, lcd.getTopLeft().translated(0, lcd.getHeight() * 0.22f), false));
+    g.fillRect(lcd.withHeight(lcd.getHeight() * 0.22f));
     if (d.width > 0 && d.height > 0 && d.pixels.size() >= static_cast<std::size_t>(d.width * d.height)) {
         const float px = std::min(lcd.getWidth() / static_cast<float>(d.width), lcd.getHeight() / static_cast<float>(d.height));
         const auto origin = lcd.getCentre() - juce::Point<float>(px * static_cast<float>(d.width), px * static_cast<float>(d.height)) / 2;
@@ -227,7 +260,7 @@ void drawDisplay(juce::Graphics& g, juce::Rectangle<float> bezel, juce::Rectangl
         for (int y = 0; y < d.height; ++y)
             for (int x = 0; x < d.width; ++x)
                 if (d.pixels[static_cast<std::size_t>(y * d.width + x)] != 0)
-                    g.fillRect(origin.x + static_cast<float>(x) * px, origin.y + static_cast<float>(y) * px, px * 0.9f, px * 0.9f);
+                    g.fillRect(origin.x + static_cast<float>(x) * px, origin.y + static_cast<float>(y) * px, px * 0.88f, px * 0.88f);
     } else if (d.rows > 0 && d.columns > 0) {
         const float lineH = lcd.getHeight() / static_cast<float>(d.rows);
         juce::Font font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), lineH * 0.82f, juce::Font::bold));
@@ -242,9 +275,9 @@ void drawDisplay(juce::Graphics& g, juce::Rectangle<float> bezel, juce::Rectangl
                        lcd.withY(lcd.getY() + lineH * static_cast<float>(row)).withHeight(lineH).reduced(lcd.getWidth() * 0.02f, 0),
                        juce::Justification::centredLeft, false);
     }
-    // glass
-    g.setColour(juce::Colours::white.withAlpha(0.025f));
-    g.fillRect(lcd.withHeight(lcd.getHeight() * 0.4f));
+    // Subtle LCD glass sheen
+    g.setColour(juce::Colours::white.withAlpha(0.08f));
+    g.fillRect(lcd.withHeight(lcd.getHeight() * 0.35f));
 }
 
 } // namespace
@@ -264,23 +297,34 @@ public:
     {
         const auto& s = owner_.snapshot_;
         g.addTransform(toScreen());
-        g.setColour(kBody);
+        // Nord Red metallic chassis
+        g.setGradientFill(juce::ColourGradient(kBodyLight, 0.0f, 0.0f, kBodyDark, 0.0f, kPanelH, false));
         g.fillRect(R(0, 0, kPanelW, kPanelH));
+        // Deep matte slate-indigo control surround
         g.setColour(kNavy);
-        g.fillRoundedRectangle(R(20, 58, 3880, 990), 30);
-        g.setColour(kPanel);
-        g.fillRoundedRectangle(R(68, 84, 1282, 975), 26);
-        g.fillRoundedRectangle(SR(10, 58, 1832, 700), 26);
-        // the insets
+        g.fillRoundedRectangle(R(20, 58, 3880, 990), 26);
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.drawRoundedRectangle(R(20, 58, 3880, 990), 26, 4.0f);
+        // Anodized warm silver-grey control plates
+        g.setGradientFill(juce::ColourGradient(kPanel.brighter(0.06f), 0.0f, 58.0f, kPanel.darker(0.06f), 0.0f, 975.0f, false));
+        g.fillRoundedRectangle(R(68, 84, 1282, 975), 22);
+        g.fillRoundedRectangle(SR(10, 58, 1832, 700), 22);
+        // Subtle recessed section wells
         g.setColour(kInset);
         for (auto r : {R(380, 92, 528, 332), R(538, 92, 1090, 478), R(538, 486, 1090, 745), R(1126, 272, 1265, 512),
                        SR(58, 552, 1037, 698), SR(1268, 552, 1610, 698), SR(1615, 60, 1820, 135), SR(1615, 255, 1820, 700)})
-            g.fillRoundedRectangle(r, 22);
+            g.fillRoundedRectangle(r, 18);
         for (int k = 0; k < kPanelKnobs; ++k)
-            g.fillRoundedRectangle(SR(kKnobX[k] - 82, 255, kKnobX[k] + 82, 532), 40);
+            g.fillRoundedRectangle(SR(kKnobX[k] - 82, 255, kKnobX[k] + 82, 532), 36);
         g.setColour(kText);
-        g.drawLine(sx(445), sy(74), sx(540), sy(74), 2.0f); // the Arpeggiator line
-        g.drawLine(sx(662), sy(74), sx(758), sy(74), 2.0f);
+        g.drawLine(sx(445), sy(74), sx(540), sy(74), 2.5f); // the Arpeggiator line
+        g.drawLine(sx(662), sy(74), sx(758), sy(74), 2.5f);
+
+        // Fine Clavia silkscreen along the bottom indigo border
+        g.setColour(juce::Colours::white.withAlpha(0.75f));
+        g.setFont(juce::FontOptions(22.0f, juce::Font::bold));
+        g.drawText("MODULAR SYNTHESIZER  MADE IN SWEDEN BY CLAVIA",
+                   R(2620, 988, 3860, 1022), juce::Justification::centredRight, false);
 
         for (const auto& l : labels_) {
             g.setColour(l.blue ? kSubText : kText);
@@ -707,28 +751,41 @@ public:
     void drawWhiteNote(int, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour,
                        juce::Colour) override
     {
-        auto key = area.reduced(1, 0);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xffeef0f3), key.getTopLeft(), isDown ? kLedOn.withAlpha(0.55f).withBrightness(0.95f) : juce::Colour(0xffdfe2e7),
-                                               key.getBottomLeft(), false));
-        g.fillRoundedRectangle(key.withTrimmedTop(-6), 4);
+        auto key = area.reduced(0.8f, 0.0f);
+        const auto topC = isDown ? juce::Colour(0xffebd7d9) : juce::Colour(0xfffaf8f3);
+        const auto botC = isDown ? juce::Colour(0xffdfc2c6) : juce::Colour(0xffe9e5dc);
+        g.setGradientFill(juce::ColourGradient(topC, key.getTopLeft(), botC, key.getBottomLeft(), false));
+        g.fillRoundedRectangle(key.withTrimmedTop(-6), 3.5f);
+        // Subtle shadow under the red chassis lip at top of keybed
+        g.setGradientFill(juce::ColourGradient(juce::Colours::black.withAlpha(isDown ? 0.28f : 0.16f), key.getTopLeft(),
+                                               juce::Colours::transparentBlack, key.getTopLeft().translated(0, 10.0f), false));
+        g.fillRect(key.withHeight(10.0f));
         if (isOver && !isDown) {
-            g.setColour(juce::Colours::black.withAlpha(0.05f));
+            g.setColour(kBody.withAlpha(0.06f));
             g.fillRect(key);
         }
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.setColour(juce::Colours::black.withAlpha(0.32f));
         g.drawLine(area.getRight(), area.getY(), area.getRight(), area.getBottom(), 1.0f);
+        // Bottom ivory lip highlight
+        g.setColour(juce::Colours::black.withAlpha(0.18f));
+        g.fillRect(key.withTop(key.getBottom() - 2.5f));
     }
 
     void drawBlackNote(int, juce::Graphics& g, juce::Rectangle<float> area, bool isDown, bool isOver, juce::Colour) override
     {
-        g.setColour(juce::Colours::black.withAlpha(0.35f));
-        g.fillRoundedRectangle(area.translated(1.5f, 2), 3);
-        g.setGradientFill(juce::ColourGradient(isDown ? kLedOn.darker(0.6f) : juce::Colour(0xff2b2f35), area.getTopLeft(),
-                                               juce::Colour(0xff121417), area.getBottomLeft(), false));
-        g.fillRoundedRectangle(area, 3);
+        g.setColour(juce::Colours::black.withAlpha(0.42f));
+        g.fillRoundedRectangle(area.translated(1.5f, 2.5f), 2.5f);
+        g.setGradientFill(juce::ColourGradient(isDown ? juce::Colour(0xff3c181e) : juce::Colour(0xff2a2b30), area.getTopLeft(),
+                                               juce::Colour(0xff0b0c0e), area.getBottomLeft(), false));
+        g.fillRoundedRectangle(area, 2.5f);
         if (!isDown) {
-            g.setColour(juce::Colours::white.withAlpha(isOver ? 0.22f : 0.14f));
-            g.fillRoundedRectangle(area.reduced(area.getWidth() * 0.18f, 0).withTrimmedBottom(area.getHeight() * 0.12f).withHeight(area.getHeight() * 0.8f), 2);
+            // Glossy Fatar black-key top facet
+            const auto facet = area.reduced(area.getWidth() * 0.16f, 0.0f)
+                                   .withTrimmedBottom(area.getHeight() * 0.11f)
+                                   .withHeight(area.getHeight() * 0.84f);
+            g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(isOver ? 0.26f : 0.18f), facet.getTopLeft(),
+                                                   juce::Colours::white.withAlpha(0.03f), facet.getBottomLeft(), false));
+            g.fillRoundedRectangle(facet, 1.5f);
         }
     }
 
@@ -777,11 +834,30 @@ void LiveView::visibilityChanged()
 
 void LiveView::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff1e1f22));
-    // the instrument's red body around the cheek and the keyboard
-    const auto body = controllers_->getBounds().getUnion(keyboard_->getBounds()).expanded(6).withTop(panel_->getBottom());
-    g.setColour(kBody);
-    g.fillRoundedRectangle(body.toFloat(), 6);
+    g.fillAll(juce::Colour(0xff16181c));
+    // Nord Red chassis wrapping the panel, left cheek, and 61-key Fatar keybed
+    const auto full = panel_->getBounds().getUnion(controllers_->getBounds()).getUnion(keyboard_->getBounds()).expanded(8, 6);
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.fillRoundedRectangle(full.toFloat().translated(0.0f, 3.0f), 10.0f);
+    g.setGradientFill(juce::ColourGradient(kBodyLight, full.toFloat().getTopLeft(),
+                                           kBodyDark, full.toFloat().getBottomLeft(), false));
+    g.fillRoundedRectangle(full.toFloat(), 9.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.14f));
+    g.drawRoundedRectangle(full.toFloat().reduced(0.5f), 9.0f, 1.0f);
+
+    // Iconic "nord MODULAR G2X+" badge on the right red deck above the keybed
+    const auto kb = keyboard_->getBounds();
+    const float badgeH = std::clamp(static_cast<float>(kb.getY() - panel_->getBottom()), 14.0f, 26.0f);
+    if (badgeH >= 12.0f) {
+        const auto badgeR = juce::Rectangle<float>(static_cast<float>(kb.getRight() - 210),
+                                                   static_cast<float>(kb.getY()) - badgeH - 1.0f, 200.0f, badgeH);
+        g.setColour(juce::Colours::white.withAlpha(0.95f));
+        g.setFont(juce::FontOptions(badgeH * 0.85f, juce::Font::bold));
+        g.drawText("nord", badgeR.withWidth(68.0f), juce::Justification::centredRight, false);
+        g.setColour(juce::Colour(0xff1e202c));
+        g.setFont(juce::FontOptions(badgeH * 0.88f, juce::Font::bold));
+        g.drawText("G2X+", badgeR.withTrimmedLeft(74.0f), juce::Justification::centredLeft, false);
+    }
 }
 
 void LiveView::resized()

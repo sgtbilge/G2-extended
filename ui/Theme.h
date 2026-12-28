@@ -61,51 +61,64 @@ public:
         tooltipLayout(text).draw(g, r.reduced(10.0f, 7.0f));
     }
 
-    // Tabs (module categories): unselected tabs are dark with a strip of their
-    // colour; the selected tab is filled with its colour, bold, outlined, and
-    // joins the panel below.
+    // Tabs (module categories): sleek dark studio pills with category colour bar
+    // and clean active highlight (no clunky white border).
     void drawTabButton(juce::TabBarButton& b, juce::Graphics& g, bool over, bool down) override
     {
         const auto colour = b.getTabBackgroundColour();
         const bool front = b.isFrontTab();
-        auto r = b.getLocalBounds().toFloat().reduced(1.0f, 0.0f);
+        auto r = b.getLocalBounds().toFloat().reduced(2.0f, 3.0f);
         if (front) {
-            juce::Path tab;
-            tab.addRoundedRectangle(r.getX(), r.getY() + 1.0f, r.getWidth(), r.getHeight() - 1.0f, 5.0f, 5.0f,
-                                    true, true, false, false);
-            g.setColour(colour.withSaturation(std::min(1.0f, colour.getSaturation() * 1.25f)));
-            g.fillPath(tab);
-            g.setColour(juce::Colours::white.withAlpha(0.9f));
-            g.strokePath(tab, juce::PathStrokeType(1.5f));
+            g.setColour(colour.interpolatedWith(juce::Colour(0xff20232b), 0.32f));
+            g.fillRoundedRectangle(r, 5.0f);
+            g.setColour(colour.brighter(0.2f));
+            g.fillRoundedRectangle(r.withTop(r.getBottom() - 2.5f).reduced(4.0f, 0.0f), 1.25f);
+            g.setColour(colour.withAlpha(0.65f));
+            g.drawRoundedRectangle(r.reduced(0.5f), 5.0f, 1.0f);
         } else {
-            auto body = r.reduced(0.0f, 2.0f).withTrimmedTop(1.0f);
-            g.setColour(over ? juce::Colour(0xff40444c) : juce::Colour(0xff32353b));
-            g.fillRoundedRectangle(body, 4.0f);
-            g.setColour(colour.withAlpha(down ? 1.0f : 0.9f));
-            g.fillRoundedRectangle(body.removeFromBottom(over ? 5.0f : 3.0f), 1.5f);
+            g.setColour(over ? juce::Colour(0xff2c303a) : juce::Colour(0xff21242b));
+            g.fillRoundedRectangle(r, 5.0f);
+            g.setColour(colour.withAlpha(down ? 1.0f : over ? 0.9f : 0.55f));
+            g.fillRoundedRectangle(r.withTop(r.getBottom() - 2.0f).reduced(6.0f, 0.0f), 1.0f);
         }
-        const auto ink = front ? (colour.getPerceivedBrightness() > 0.55f ? juce::Colour(0xff15171a) : juce::Colours::white)
-                               : (over ? juce::Colours::white : juce::Colour(0xffb8bdc6));
+        const auto ink = front ? juce::Colours::white
+                               : (over ? juce::Colour(0xffe4e8f0) : juce::Colour(0xff9ca3b0));
         g.setColour(ink);
         g.setFont(font(front));
-        g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(6, 0).withTrimmedBottom(front ? 0 : 3),
+        g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(6, 0).withTrimmedBottom(2),
                          juce::Justification::centred, 1);
     }
 
     void drawTabbedButtonBarBackground(juce::TabbedButtonBar& bar, juce::Graphics& g) override
     {
-        g.setColour(juce::Colour(0xff26282c));
+        g.setColour(juce::Colour(0xff17191e));
         g.fillRect(bar.getLocalBounds());
+        g.setColour(juce::Colour(0xff2b2f38));
+        g.fillRect(0, bar.getHeight() - 1, bar.getWidth(), 1);
     }
 
     void drawTabAreaBehindFrontButton(juce::TabbedButtonBar& bar, juce::Graphics& g, int w, int h) override
     {
-        // A line under the tabs, in the selected tab's colour: the tab looks
-        // attached to the module row below it.
         if (auto* front = bar.getTabButton(bar.getCurrentTabIndex())) {
-            g.setColour(front->getTabBackgroundColour());
+            g.setColour(front->getTabBackgroundColour().withAlpha(0.75f));
             g.fillRect(0, h - 2, w, 2);
         }
+    }
+
+    void drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour& bg,
+                              bool highlighted, bool down) override
+    {
+        const auto r = button.getLocalBounds().toFloat().reduced(1.0f);
+        const bool on = button.getToggleState();
+        const auto base = on ? juce::Colour(0xffc81e30)
+                             : (bg.getPerceivedBrightness() > 0.35f ? bg : juce::Colour(0xff272b33));
+        const auto fill = down ? base.darker(0.18f) : highlighted ? base.brighter(0.12f) : base;
+        g.setGradientFill(juce::ColourGradient(fill.brighter(0.06f), r.getTopLeft(),
+                                               fill.darker(0.08f), r.getBottomLeft(), false));
+        g.fillRoundedRectangle(r, 5.0f);
+        g.setColour(on ? juce::Colour(0xffe64454)
+                       : highlighted ? juce::Colour(0xff525968) : juce::Colour(0xff383d48));
+        g.drawRoundedRectangle(r.reduced(0.5f), 5.0f, 1.0f);
     }
 
     int getTabButtonBestWidth(juce::TabBarButton& b, int) override
