@@ -163,6 +163,8 @@ private:
     void updateTimer();
     void timerCallback() override;
     void repaintModules();
+    // The module and control under the mouse; repaints what that changes on the module layer (HoverRepaint.h).
+    void setHover(const Hit& h);
 
     void setValue(const Hit& h, int value, bool coalesce);
     // A reset knob's triangle clicked (ResetKnob.h): the centre value, or (morph) the focused group's range cleared.

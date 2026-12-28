@@ -3,6 +3,7 @@
 #include "AssignMenus.h"
 #include "ButtonPress.h"
 #include "DrumSelectors.h"
+#include "HoverRepaint.h"
 #include "CableColours.h"
 #include "CableCurve.h"
 #include "BackgroundMenu.h"
@@ -90,6 +91,16 @@ bool moveKeyDown(const juce::ModifierKeys& mods)
 #else
     return mods.isCtrlDown();
 #endif
+}
+
+PaintRect paintRect(juce::Rectangle<int> r)
+{
+    return {r.getX(), r.getY(), r.getWidth(), r.getHeight()};
+}
+
+juce::Rectangle<int> juceRect(PaintRect r)
+{
+    return {r.x, r.y, r.width, r.height};
 }
 
 int pixelsPerStep(int max, bool fine)
@@ -397,7 +408,8 @@ void AreaView::paintModules(juce::Graphics& g)
 {
     for (const auto& m : doc_.patch().area(location_).modules) {
         const auto b = ModulePainter::moduleBounds(m);
-        if (!g.clipRegionIntersects(b))
+        // With its selection outline, which reaches past b: a neighbour's repaint clears it too.
+        if (!g.clipRegionIntersects(juceRect(modulePaintExtent(paintRect(b)))))
             continue;
         const auto c = context(m);
         {
@@ -948,16 +960,28 @@ void AreaView::highlightCable(std::optional<g2::Cable> cable)
         status(describeCable(*cable) + (chain_.size() > 1 ? "  (Delete removes its chain)" : "  (Delete removes it)"));
 }
 
+void AreaView::setHover(const Hit& h)
+{
+    const auto bounds = [this](std::uint8_t module) -> std::optional<PaintRect> {
+        if (const auto* m = doc_.patch().area(location_).find(module))
+            return paintRect(ModulePainter::moduleBounds(*m));
+        return std::nullopt;
+    };
+    const auto dirty = hoverDirtyModules(hover_.module, hover_.element, h.module, h.element, bounds(hover_.module),
+                                         bounds(h.module));
+    if (hover_.module != h.module || hover_.element != h.element)
+        hover_ = h;
+    // Only those: the rest of the layer's cached image stays.
+    for (const auto& r : dirty)
+        modules_->repaint(juceRect(r));
+}
+
 void AreaView::mouseMove(const juce::MouseEvent& e)
 {
     hoverPos_ = e.getPosition();
     hoverValid_ = true;
     const auto h = hitAt(e.getPosition());
-    const bool changed = (h.module != hover_.module || h.element != hover_.element);
-    if (changed) {
-        hover_ = h;
-        modules_->repaint();
-    }
+    setHover(h);
     overlay_->repaint();
     if (const auto bent = bendPointAt(e.getPosition())) {
         setMouseCursor(juce::MouseCursor::DraggingHandCursor);
@@ -979,9 +1003,8 @@ void AreaView::mouseMove(const juce::MouseEvent& e)
 
 void AreaView::mouseExit(const juce::MouseEvent&)
 {
-    hover_ = {};
+    setHover({});
     hoverValid_ = false;
-    modules_->repaint();
     overlay_->repaint();
 }
 

@@ -58,6 +58,7 @@ add_executable(g2tests
   test_background_menu.cpp
   test_midi_cc_items.cpp
   test_hint_overlay.cpp
+  test_hover_repaint.cpp
   test_menu_ids.cpp
   test_menu_bar.cpp
   test_toolbar_layout.cpp
