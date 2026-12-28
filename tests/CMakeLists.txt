@@ -115,6 +115,8 @@ if(Python3_FOUND)
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/assets/build_assets.py --check)
   add_test(NAME module_db_generated_is_current
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/moduledb/gen_cpp.py --check)
+  add_test(NAME g2emupgo_refuses_and_dry_runs
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_g2emupgo.py)
   file(GLOB G2_CORPUS_FILES ${CMAKE_CURRENT_SOURCE_DIR}/corpus/pch2csd/*.pch2)
   add_test(NAME reference_decoder_roundtrip
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/pch2/pch2dump.py roundtrip ${G2_CORPUS_FILES})

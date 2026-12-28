@@ -1632,6 +1632,20 @@ M instructions) replays with the same accesses, values and cycle counts througho
 frames than before while the OS boots and takes an upload (484-1273 against 202-597 after the boot), none while a patch
 plays. Not measured: an M1, real time beside a DAW, Windows, Linux.
 
+**2026-12-28: profile-guided optimisation, a local opt-in** (`tools/firmware/g2emupgo.py`, `G2_EMU_PGO`; released
+builds do not have it). Same machine and method, 3 emulated seconds, median of 5 alternated runs, load average
+2.4-5.4 (a backup held one core), so provisional. B12 and B04 were not among the training patches.
+
+| Patch | four DSPs, 2 threads: without, with | eight DSPs, 3 threads: without, with |
+|---|---|---|
+| B01 Level Ref | 5.99, 6.32 (+6 %) | 4.01, 4.11 (+3 %) |
+| B13 Voices Heavy | 3.57, 3.67 (+3 %) | 2.28, 2.30 (+1 %) |
+| B12 Voices Mid | 3.43, 3.52 (+3 %) | 2.12, 2.12 (0 %) |
+| B04 Pad | 5.47, 5.68 (+4 %) | 3.66, 3.91 (+7 %) |
+
+Instructions retired in the whole run fell 1-7 %; the code the DSPs' JIT generates is not touched by it. Same WAV and
+machine counters at `threads = 0` for six patches on four and on eight DSPs.
+
 The first version's speed (2026-10-10 morning, before the work above; other programs kept the machine busy, load
 about 10, threads at priority 31):
 

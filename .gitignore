@@ -7,6 +7,9 @@ assets/clavia/*
 !assets/clavia/panels.json
 build/
 build-*/
+# profiles of tools/firmware/g2emupgo.py: from running Clavia's OS
+*.profdata
+*.profraw
 # what tools/package/ makes
 dist/
 .DS_Store

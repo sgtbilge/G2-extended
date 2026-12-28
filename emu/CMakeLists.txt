@@ -117,6 +117,48 @@ endif()
 if(NOT G2_EMU_LTO)
   message(STATUS "g2emu: no link-time optimisation with this compiler")
 endif()
+# Profile-guided optimisation of the same libraries, a local opt-in: the profile comes from running Clavia's OS on the
+# user's own computer (tools/firmware/g2emupgo.py), which CI cannot do, so released builds do not have it. GENERATE
+# builds programs that count what runs; USE compiles with the merged counts. Clang only. Off, nothing changes.
+set(G2_EMU_PGO OFF CACHE STRING "Profile-guided optimisation of the emulator: OFF, GENERATE or USE (Clang)")
+set_property(CACHE G2_EMU_PGO PROPERTY STRINGS OFF GENERATE USE)
+set(G2_EMU_PGO_PROFILE "" CACHE FILEPATH "The .profdata for G2_EMU_PGO=USE")
+if(G2_EMU_PGO)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang)$")
+    message(FATAL_ERROR "G2_EMU_PGO=${G2_EMU_PGO} needs Clang or AppleClang, not ${CMAKE_CXX_COMPILER_ID}")
+  endif()
+  if(G2_EMU_PGO STREQUAL "GENERATE")
+    set(G2_EMU_PGO_FLAGS -fprofile-instr-generate)
+  elseif(G2_EMU_PGO STREQUAL "USE")
+    get_filename_component(_profile "${G2_EMU_PGO_PROFILE}" ABSOLUTE BASE_DIR ${PROJECT_SOURCE_DIR})
+    if(G2_EMU_PGO_PROFILE STREQUAL "" OR NOT EXISTS "${_profile}" OR IS_DIRECTORY "${_profile}")
+      message(FATAL_ERROR "G2_EMU_PGO=USE needs G2_EMU_PGO_PROFILE, a .profdata file (tools/firmware/g2emupgo.py "
+        "makes one); not found: '${G2_EMU_PGO_PROFILE}'")
+    endif()
+    # The profile's hash as a definition, so that a new profile under the old name compiles everything again. A profile
+    # that no longer fits the code is the compiler's warning (profile-instr-out-of-date), which a fresh profile gives
+    # too for a few inline functions; code that the training did not run is not worth one.
+    file(SHA256 "${_profile}" _profile_hash)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_profile}")
+    set(G2_EMU_PGO_FLAGS "-fprofile-instr-use=${_profile}" -Wno-profile-instr-unprofiled
+      -DG2_EMU_PGO_PROFILE_HASH=${_profile_hash})
+  else()
+    message(FATAL_ERROR "G2_EMU_PGO is OFF, GENERATE or USE, not '${G2_EMU_PGO}'")
+  endif()
+  message(STATUS "g2emu: profile-guided optimisation, ${G2_EMU_PGO}")
+endif()
+function(g2_emu_pgo)
+  if(NOT G2_EMU_PGO)
+    return()
+  endif()
+  foreach(_t ${ARGN})
+    target_compile_options(${_t} PRIVATE ${G2_EMU_PGO_FLAGS})
+    if(G2_EMU_PGO STREQUAL "GENERATE")
+      target_link_options(${_t} PUBLIC -fprofile-instr-generate)  # the profiling runtime, for what links it
+    endif()
+  endforeach()
+endfunction()
+
 set(CMAKE_POLICY_DEFAULT_CMP0069 NEW)
 function(g2_emu_lto)
   if(G2_EMU_LTO)
@@ -143,6 +185,7 @@ if(NOT TARGET dsp56kEmu)
     endif()
   endforeach()
   g2_emu_lto(asmjit dsp56kBase dsp56kEmu)
+  g2_emu_pgo(asmjit dsp56kBase dsp56kEmu)
   # What links them (the plugin, the tools, the tests) generates the code: with GCC on several cores instead of one,
   # with MSVC without its linker starting again to do it. Apple's linker needs no flag.
   if(G2_EMU_LTO AND MSVC)
@@ -353,6 +396,7 @@ target_compile_features(g2coldfire PUBLIC cxx_std_20)
 set_target_properties(g2coldfire PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
 g2_emu_lto(g2coldfire)
+g2_emu_pgo(g2coldfire)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   target_compile_options(g2coldfire PRIVATE -fno-semantic-interposition)
 endif()
@@ -374,6 +418,7 @@ target_link_libraries(g2emu PUBLIC g2proto g2clavia PRIVATE g2coldfire dsp56kEmu
 target_compile_features(g2emu PUBLIC cxx_std_20)
 set_target_properties(g2emu PROPERTIES POSITION_INDEPENDENT_CODE ON)
 g2_emu_lto(g2emu)
+g2_emu_pgo(g2emu)
 
 # g2emurun: boots the user's firmware, connects our protocol client, uploads patches, plays notes, records the DACs
 # and reports the speed (the firmware-gated check of the whole machine).
