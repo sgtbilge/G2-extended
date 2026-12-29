@@ -1,10 +1,26 @@
-# G2fresh
+# G2-extended (G2fresh Spinoff)
 
-A modern, native editor for the Clavia **Nord Modular G2**, for macOS (Apple Silicon and Intel), Windows and Linux. It runs as a stand-alone app and as a VST3/AU plugin.
+> **Spinoff Notice:** **G2-extended** is a spinoff of [r0main-f/G2fresh](https://github.com/r0main-f/G2fresh), built with the goal of developing **augmented Nord Modular G2 / G2X firmware** (`G2X+ v2.00`) featuring new DSP modules and expressive capabilities—while remaining compatible with stock Nord Modular G2 OS v1.62 hardware and emulation. All credit for the original reverse-engineering, core editor, USB protocol, and full-machine G2 emulator belongs to the upstream **G2fresh** project (and Bruno Verhue's open-source editor).
+
+A modern, native editor and emulator for the Clavia **Nord Modular G2 / G2X** (and augmented **G2X+ v2.00** firmware), for **macOS 11+ (Universal: Apple Silicon & Intel)**, **Windows 10+ (x64)**, and **Linux (x64)**. It runs as a stand-alone app and as a VST3/AU plugin.
+
+## What G2-extended Adds
+
+- **Augmented Firmware & New DSP Modules (`G2X+ v2.00`)**: Support in the module database, patch editor, load estimator, and emulator for 14 new custom DSP modules (WaveFold, TanhDrive, LPG, BitCrush, Diode303, Supersaw, SubOct, CombDamp, Z1Delay, RectMix, Euclidean, Turing, Maths, MathOps) and firmware-level **per-voice Polyphonic Aftertouch (PolyAT)** alongside **Release Velocity**.
+- **Patch Firmware Compatibility Tracking & Guards**: Automatic detection of minimum/recommended firmware requirements (`Stock` vs `v2.00` custom modules vs `v2.00*` PolyAT stock-compatible), header metadata tags, Patch Browser badges/filters, and pre-upload guards when talking to stock hardware.
+- **Live View Hardware Sync & Expressive Telemetry**: Playable G2X front panel and 61-key keyboard synced with both the Emulated G2 and real USB G2/G2X hardware, with per-key velocity and high-contrast PolyAT / Channel AT pressure indicators.
+- **Classic G2 Editor Workflows & Modernized UI**:
+  - Unified **Patch Browser (`⌘B` / `Ctrl+B`)** combining a 3-pane Disk Library (instant search, clickable facets, firmware filters, Spacebar audition) with **Synth Patches** & **Synth Perfs** flash memory (Load, Store, Delete, Sort, Bank Import/Export).
+  - **Parameter Pages & Overview (`⌘F` / `Ctrl+F`)** with 5×3 front-panel encoders, 120-knob drag-to-reorganize Overview grid, Global Parameter Pages for Performances, and MIDI CC auto-assignment.
+  - **Patch Adjuster (`⌘3` / `Ctrl+3`)** 8-knob macro sculpting, **DXRouter** 32-algorithm FM diagrams, non-modal floating **Textpad (`⌘J`)**, one-click toolbar cable controls, right-click Variation & Patch Settings menus, and selectable Knob Control modes (`Vertical / Circular / Horizontal`).
+
+---
+
+## Upstream G2fresh Background
 
 Clavia's last editor (v1.62) is a 32-bit Carbon app on the Mac and depends on a proprietary kernel driver on Windows, so it no longer runs on current systems. G2fresh is a rewrite. Ghidra analysis of the original editor serves as the specification, cross-checked against Bruno Verhue's open-source editor.
 
-**Status:** 0.14.1, a patch editor that also plays the patch by itself (the **Emulated G2**, experimental, with a playable front panel and keyboard in the **Live** view), with an experimental USB connection. It opens, edits and saves G2 patches and performances; every public G2 file we know of loads (5,589 files from Clavia's banks and the community archives). It has the full patch settings, morph, knob and MIDI controller assignments, copy/paste and duplicate, module Replace, the randomizer and Patch Mutator, the original's special controls, the patch load meter, the modules' live graphs and descriptions, a modern look and the original Classic look (built from your own copy of Clavia's download), zoom, animated cables with bend points, native menus, and a Patch Library that finds, shows and auditions the patches in your own folders. As a VST3/AU plugin it stores the patch in your DAW project, exposes the patch's knobs, morph dials and variation for automation, sends the Emulated G2's MIDI OUT to the host, and can forward the MIDI it gets to a hardware port into a real G2. The Synth menu connects to a G2 or G2X over USB (through `g2bridge`) or to the Emulated G2: send and get patches and performances, live editing both ways, the synth's memory banks, live LEDs and meters, the load the synth reports. **The USB connection has only been tested against the virtual G2**: see "Testing with a real G2" below. Without a G2, the Emulated G2 runs the G2's own operating system (from Clavia's free OS update, which you download yourself) inside G2fresh, so any patch plays in the app or in your DAW: see "Playing without a G2" below.
+**Status:** Based on upstream G2fresh 0.14.1, extended for augmented G2X+ v2.00 firmware and tested against real Nord Modular G2 / G2X hardware over USB as well as the built-in **Emulated G2**. It opens, edits and saves G2 patches and performances; every public G2 file we know of loads (5,589 files from Clavia's banks and the community archives). Without a G2, the Emulated G2 runs the G2's own operating system (from Clavia's free OS update, which you download yourself, or your own augmented firmware build) inside the app or DAW plugin: see "Playing without a G2" below.
 
 ## Layout
 
@@ -26,7 +42,7 @@ Clavia's last editor (v1.62) is a 32-bit Carbon app on the Mac and depends on a 
 
 ## Download
 
-Each [release](https://github.com/r0main-f/G2fresh/releases) has an installer and a plain archive for macOS (universal), Windows (x64) and Linux (x64). A release's notes say whether its macOS and Windows files are signed.
+Each [release](https://github.com/sgtbilge/G2-extended/releases) (and CI workflow artifact on [GitHub Actions](https://github.com/sgtbilge/G2-extended/actions)) has an installer and a plain archive for macOS (11+, universal), Windows (10+, x64) and Linux (x64, Ubuntu 24.04 / glibc 2.39+). A release's notes say whether its macOS and Windows files are signed.
 
 - **macOS** (11 or later; releases up to 0.10.0 needed macOS 26): open `G2fresh-<version>-macOS-universal.pkg`. It installs the app in Applications, the VST3 plugin in `/Library/Audio/Plug-Ins/VST3` and the Audio Unit in `/Library/Audio/Plug-Ins/Components`; untick what you do not want on the Installation Type page. The `.zip` holds the same three bundles, to put there by hand (or the plugins in `~/Library/Audio/Plug-Ins/VST3/` and `~/Library/Audio/Plug-Ins/Components/`, for you alone).
   - A release signed with a Developer ID and notarized by Apple opens like any other software.
