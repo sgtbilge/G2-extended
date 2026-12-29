@@ -2,7 +2,7 @@
 <!-- The installer's pages and choices (productbuild's distribution file). tools/package/macos.sh fills in the
      names between @ signs: the version, the oldest macOS the build runs on, the build's architectures. -->
 <installer-gui-script minSpecVersion="2">
-    <title>G2fresh @VERSION@</title>
+    <title>G2-extended @VERSION@</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <license file="LICENSE.txt" mime-type="text/plain"/>
     <!-- customize="always": the choices below are a page of their own. Into the system's folders only, where
@@ -19,19 +19,19 @@
         <line choice="vst3"/>
         <line choice="au"/>
     </choices-outline>
-    <choice id="app" title="G2fresh (stand-alone app)"
-            description="G2fresh.app, in Applications. It plays through your audio device and takes MIDI from your keyboard.">
-        <pkg-ref id="org.g2fresh.pkg.app"/>
+    <choice id="app" title="G2-extended (stand-alone app)"
+            description="G2-extended.app, in Applications. It plays through your audio device and takes MIDI from your keyboard.">
+        <pkg-ref id="com.triangulum-research.g2-extended.pkg.app"/>
     </choice>
     <choice id="vst3" title="VST3 plugin"
-            description="G2fresh.vst3, in /Library/Audio/Plug-Ins/VST3, for hosts that load VST3 plugins.">
-        <pkg-ref id="org.g2fresh.pkg.vst3"/>
+            description="G2-extended.vst3, in /Library/Audio/Plug-Ins/VST3, for hosts that load VST3 plugins.">
+        <pkg-ref id="com.triangulum-research.g2-extended.pkg.vst3"/>
     </choice>
     <choice id="au" title="Audio Unit"
-            description="G2fresh.component, in /Library/Audio/Plug-Ins/Components, for Logic Pro, GarageBand, Live and other Audio Unit hosts.">
-        <pkg-ref id="org.g2fresh.pkg.au"/>
+            description="G2-extended.component, in /Library/Audio/Plug-Ins/Components, for Logic Pro, GarageBand, Live and other Audio Unit hosts.">
+        <pkg-ref id="com.triangulum-research.g2-extended.pkg.au"/>
     </choice>
-    <pkg-ref id="org.g2fresh.pkg.app" version="@VERSION@" onConclusion="none">#G2fresh-app.pkg</pkg-ref>
-    <pkg-ref id="org.g2fresh.pkg.vst3" version="@VERSION@" onConclusion="none">#G2fresh-vst3.pkg</pkg-ref>
-    <pkg-ref id="org.g2fresh.pkg.au" version="@VERSION@" onConclusion="none">#G2fresh-au.pkg</pkg-ref>
+    <pkg-ref id="com.triangulum-research.g2-extended.pkg.app" version="@VERSION@" onConclusion="none">#G2-extended-app.pkg</pkg-ref>
+    <pkg-ref id="com.triangulum-research.g2-extended.pkg.vst3" version="@VERSION@" onConclusion="none">#G2-extended-vst3.pkg</pkg-ref>
+    <pkg-ref id="com.triangulum-research.g2-extended.pkg.au" version="@VERSION@" onConclusion="none">#G2-extended-au.pkg</pkg-ref>
 </installer-gui-script>

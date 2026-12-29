@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packages the macOS build: signs the app and the plugins, builds the installer, has Apple notarize both, and
-# writes G2fresh-<version>-macOS-<universal|arch>.pkg and .zip, and signing-macOS.txt, a line that says how they
+# writes G2-extended-<version>-macOS-<universal|arch>.pkg and .zip, and signing-macOS.txt, a line that says how they
 # are signed (see docs/RELEASING.md).
 #
 #   tools/package/macos.sh [--build DIR] [--out DIR]      (default: build, dist)
@@ -46,7 +46,7 @@ notice() { say "$*"; if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::notice title=
 version=$("$here/version.sh")
 artefacts="$build/plugin/G2Editor_artefacts/Release"
 bridge="$build/bridge/g2bridge"
-for f in "$artefacts/Standalone/G2fresh.app" "$artefacts/VST3/G2fresh.vst3" "$artefacts/AU/G2fresh.component" "$bridge"; do
+for f in "$artefacts/Standalone/G2-extended.app" "$artefacts/VST3/G2-extended.vst3" "$artefacts/AU/G2-extended.component" "$bridge"; do
   [ -e "$f" ] || die "$f is missing: build first (cmake --build $build)"
 done
 
@@ -103,12 +103,12 @@ notarize() {
 # ---- the bundles, signed ------------------------------------------------------------------------------------
 bundles="$stage/bundles"
 mkdir -p "$bundles"
-ditto --norsrc --noextattr "$artefacts/Standalone/G2fresh.app" "$bundles/G2fresh.app"
-ditto --norsrc --noextattr "$artefacts/VST3/G2fresh.vst3" "$bundles/G2fresh.vst3"
-ditto --norsrc --noextattr "$artefacts/AU/G2fresh.component" "$bundles/G2fresh.component"
+ditto --norsrc --noextattr "$artefacts/Standalone/G2-extended.app" "$bundles/G2-extended.app"
+ditto --norsrc --noextattr "$artefacts/VST3/G2-extended.vst3" "$bundles/G2-extended.vst3"
+ditto --norsrc --noextattr "$artefacts/AU/G2-extended.component" "$bundles/G2-extended.component"
 # g2bridge ships next to the app's executable and in each plugin's Resources, where the editors look for it
-bridges=("$bundles/G2fresh.app/Contents/MacOS/g2bridge" "$bundles/G2fresh.vst3/Contents/Resources/g2bridge"
-         "$bundles/G2fresh.component/Contents/Resources/g2bridge")
+bridges=("$bundles/G2-extended.app/Contents/MacOS/g2bridge" "$bundles/G2-extended.vst3/Contents/Resources/g2bridge"
+         "$bundles/G2-extended.component/Contents/Resources/g2bridge")
 for b in "${bridges[@]}"; do
   mkdir -p "$(dirname "$b")"
   cp "$bridge" "$b"
@@ -117,11 +117,11 @@ done
 # would carry the rest onto every Mac as ._ files. A bundle's signature is in files, not in attributes.
 xattr -cr "$bundles"
 
-archs=$(lipo -archs "$bundles/G2fresh.app/Contents/MacOS/G2fresh")
+archs=$(lipo -archs "$bundles/G2-extended.app/Contents/MacOS/G2-extended")
 flavour=${archs// /-}
 if [ "$flavour" = x86_64-arm64 ] || [ "$flavour" = arm64-x86_64 ]; then flavour=universal; fi
-name="G2fresh-$version-macOS-$flavour"
-minos=$(vtool -show-build "$bundles/G2fresh.app/Contents/MacOS/G2fresh" | awk '$1 == "minos" { print $2 }' | sort -V | tail -1)
+name="G2-extended-$version-macOS-$flavour"
+minos=$(vtool -show-build "$bundles/G2-extended.app/Contents/MacOS/G2-extended" | awk '$1 == "minos" { print $2 }' | sort -V | tail -1)
 [ -n "$minos" ] || die "cannot read the oldest macOS the build runs on (vtool -show-build)"
 
 # sign <code> [codesign options...]
@@ -133,12 +133,12 @@ sign() {
   codesign "${args[@]}" ${keychain[@]+"${keychain[@]}"} "$@" "$code"
 }
 for b in "${bridges[@]}"; do
-  sign "$b" --identifier org.g2fresh.g2bridge
+  sign "$b" --identifier com.triangulum-research.g2-extended.g2bridge
 done
-sign "$bundles/G2fresh.app" --entitlements "$here/macos/G2fresh.entitlements"
-sign "$bundles/G2fresh.vst3"
-sign "$bundles/G2fresh.component"
-for code in "${bridges[@]}" "$bundles/G2fresh.app" "$bundles/G2fresh.vst3" "$bundles/G2fresh.component"; do
+sign "$bundles/G2-extended.app" --entitlements "$here/macos/G2fresh.entitlements"
+sign "$bundles/G2-extended.vst3"
+sign "$bundles/G2-extended.component"
+for code in "${bridges[@]}" "$bundles/G2-extended.app" "$bundles/G2-extended.vst3" "$bundles/G2-extended.component"; do
   codesign --verify --strict "$code" || die "the signature of $code does not verify"
 done
 
@@ -147,12 +147,12 @@ if [ ${#notary[@]} -gt 0 ]; then
   # zip people download is made from those (below), as is the installer.
   (cd "$bundles" && ditto -c -k --norsrc --noextattr . "$stage/bundles.zip")
   notarize "$stage/bundles.zip"
-  for b in G2fresh.app G2fresh.vst3 G2fresh.component; do
+  for b in G2-extended.app G2-extended.vst3 G2-extended.component; do
     xcrun stapler staple "$bundles/$b"
     xcrun stapler validate "$bundles/$b"
   done
   # Gatekeeper's own verdict on the app, for the log (the runner may have Gatekeeper switched off)
-  spctl --assess --type execute -vv "$bundles/G2fresh.app" || say "(spctl does not accept the app here)"
+  spctl --assess --type execute -vv "$bundles/G2-extended.app" || say "(spctl does not accept the app here)"
 fi
 
 # ---- the installer ------------------------------------------------------------------------------------------
@@ -185,12 +185,12 @@ component() {  # component <id> <bundle> <install location>
 </array>
 </plist>
 EOF
-  pkgbuild --quiet --root "$stage/root-$id" --install-location "$location" --identifier "org.g2fresh.pkg.$id" \
-    --version "$version" --component-plist "$stage/$id.plist" --ownership recommended "$stage/packages/G2fresh-$id.pkg"
+  pkgbuild --quiet --root "$stage/root-$id" --install-location "$location" --identifier "com.triangulum-research.g2-extended.pkg.$id" \
+    --version "$version" --component-plist "$stage/$id.plist" --ownership recommended "$stage/packages/G2-extended-$id.pkg"
 }
-component app G2fresh.app /Applications
-component vst3 G2fresh.vst3 /Library/Audio/Plug-Ins/VST3
-component au G2fresh.component /Library/Audio/Plug-Ins/Components
+component app G2-extended.app /Applications
+component vst3 G2-extended.vst3 /Library/Audio/Plug-Ins/VST3
+component au G2-extended.component /Library/Audio/Plug-Ins/Components
 
 mkdir -p "$stage/resources"
 fill() { sed -e "s/@VERSION@/$version/g" -e "s/@MINOS@/$minos/g" -e "s/@ARCHS@/${archs// /,}/g" "$1"; }
@@ -206,7 +206,7 @@ productbuild --quiet "${product[@]}" "$out/$name.pkg"
 
 # What the installer holds, taken apart again: the three bundles, their signatures intact.
 pkgutil --expand-full "$out/$name.pkg" "$stage/expanded"
-for b in G2fresh-app.pkg/Payload/G2fresh.app G2fresh-vst3.pkg/Payload/G2fresh.vst3 G2fresh-au.pkg/Payload/G2fresh.component; do
+for b in G2-extended-app.pkg/Payload/G2-extended.app G2-extended-vst3.pkg/Payload/G2-extended.vst3 G2-extended-au.pkg/Payload/G2-extended.component; do
   codesign --verify --strict "$stage/expanded/$b" || die "$b in the installer: its signature does not verify"
 done
 if [ -n "$installer_identity" ]; then

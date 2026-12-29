@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages the Linux build: G2fresh-<version>-Linux-x64.tar.gz, one folder with the app, g2bridge, the VST3 plugin,
+# Packages the Linux build: G2-extended-<version>-Linux-x64.tar.gz, one folder with the app, g2bridge, the VST3 plugin,
 # install.sh / uninstall.sh (linux/, for the current user, no root) and the licence.
 #
 #   tools/package/linux.sh [--build DIR] [--out DIR]      (default: build, dist)
@@ -20,20 +20,20 @@ done
 version=$("$here/version.sh")
 artefacts="$build/plugin/G2Editor_artefacts/Release"
 bridge="$build/bridge/g2bridge"
-for f in "$artefacts/Standalone/G2fresh" "$artefacts/VST3/G2fresh.vst3" "$bridge"; do
+for f in "$artefacts/Standalone/G2-extended" "$artefacts/VST3/G2-extended.vst3" "$bridge"; do
   [ -e "$f" ] || { echo "linux.sh: $f is missing: build first (cmake --build $build)" >&2; exit 1; }
 done
 
-name="G2fresh-$version-Linux-x64"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/g2fresh-package.XXXXXX")
+name="G2-extended-$version-Linux-x64"
+stage=$(mktemp -d "${TMPDIR:-/tmp}/g2-extended-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name" "$out"
-cp -R "$artefacts/Standalone/G2fresh" "$bridge" "$artefacts/VST3/G2fresh.vst3" "$stage/$name/"
+cp -R "$artefacts/Standalone/G2-extended" "$bridge" "$artefacts/VST3/G2-extended.vst3" "$stage/$name/"
 # g2bridge also goes in the plugin's Resources, where the plugin looks for it
-mkdir -p "$stage/$name/G2fresh.vst3/Contents/Resources"
-cp "$bridge" "$stage/$name/G2fresh.vst3/Contents/Resources/"
+mkdir -p "$stage/$name/G2-extended.vst3/Contents/Resources"
+cp "$bridge" "$stage/$name/G2-extended.vst3/Contents/Resources/"
 cp "$here/linux/install.sh" "$here/linux/uninstall.sh" "$root/LICENSE" "$root/NOTICE" "$stage/$name/"
-chmod 755 "$stage/$name/G2fresh" "$stage/$name/g2bridge" "$stage/$name/G2fresh.vst3/Contents/Resources/g2bridge" \
+chmod 755 "$stage/$name/G2-extended" "$stage/$name/g2bridge" "$stage/$name/G2-extended.vst3/Contents/Resources/g2bridge" \
   "$stage/$name/install.sh" "$stage/$name/uninstall.sh"
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 ls -l "$out/$name.tar.gz"

@@ -1,5 +1,5 @@
-# Packages the Windows build: G2fresh-<version>-Windows-x64.zip (the app, g2bridge, the VST3 plugin) and the
-# installer G2fresh-<version>-Windows-x64-setup.exe (Inno Setup 6.3 or later, windows\G2fresh.iss), and
+# Packages the Windows build: G2-extended-<version>-Windows-x64.zip (the app, g2bridge, the VST3 plugin) and the
+# installer G2-extended-<version>-Windows-x64-setup.exe (Inno Setup 6.3 or later, windows\G2fresh.iss), and
 # signing-Windows.txt, a line that says whether they are signed.
 #
 #   pwsh tools/package/windows.ps1 [-Build DIR] [-Out DIR]      (default: build, dist)
@@ -18,19 +18,19 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$version = (Select-String -Path (Join-Path $root 'CMakeLists.txt') -Pattern '^project\(G2fresh VERSION ([0-9][0-9.]*)').Matches[0].Groups[1].Value
-if (-not $version) { throw 'windows.ps1: no project(G2fresh VERSION ...) in CMakeLists.txt' }
+$version = (Select-String -Path (Join-Path $root 'CMakeLists.txt') -Pattern '^project\(G2-extended VERSION ([0-9][0-9.]*)').Matches[0].Groups[1].Value
+if (-not $version) { throw 'windows.ps1: no project(G2-extended VERSION ...) in CMakeLists.txt' }
 
 $Build = (Resolve-Path $Build).Path
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $artefacts = Join-Path $Build 'plugin\G2Editor_artefacts\Release'
 $bridge = Join-Path $Build 'bridge\g2bridge.exe'
-foreach ($f in (Join-Path $artefacts 'Standalone\G2fresh.exe'), (Join-Path $artefacts 'VST3\G2fresh.vst3'), $bridge) {
+foreach ($f in (Join-Path $artefacts 'Standalone\G2-extended.exe'), (Join-Path $artefacts 'VST3\G2-extended.vst3'), $bridge) {
     if (-not (Test-Path $f)) { throw "windows.ps1: $f is missing: build first (cmake --build $Build)" }
 }
 
-$name = "G2fresh-$version-Windows-x64"
+$name = "G2-extended-$version-Windows-x64"
 $work = Join-Path ([IO.Path]::GetTempPath()) "g2fresh-package-$PID"
 $stage = Join-Path $work 'stage'
 $signScript = Join-Path $PSScriptRoot 'windows\sign.ps1'
@@ -38,11 +38,11 @@ $certificate = $null
 
 try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Copy-Item (Join-Path $artefacts 'Standalone\G2fresh.exe') $stage
+    Copy-Item (Join-Path $artefacts 'Standalone\G2-extended.exe') $stage
     Copy-Item $bridge $stage
-    Copy-Item (Join-Path $artefacts 'VST3\G2fresh.vst3') $stage -Recurse
+    Copy-Item (Join-Path $artefacts 'VST3\G2-extended.vst3') $stage -Recurse
     # g2bridge also goes in the plugin's Resources, where the plugin looks for it
-    $resources = Join-Path $stage 'G2fresh.vst3\Contents\Resources'
+    $resources = Join-Path $stage 'G2-extended.vst3\Contents\Resources'
     New-Item -ItemType Directory -Force -Path $resources | Out-Null
     Copy-Item $bridge $resources
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')

@@ -6,9 +6,9 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-version=$(sed -n 's/^project(G2fresh VERSION \([0-9][0-9.]*\).*/\1/p' "$root/CMakeLists.txt")
+version=$(sed -n 's/^project(G2-extended VERSION \([0-9][0-9.]*\).*/\1/p' "$root/CMakeLists.txt")
 if [ -z "$version" ]; then
-  echo "version.sh: no project(G2fresh VERSION ...) in CMakeLists.txt" >&2
+  echo "version.sh: no project(G2-extended VERSION ...) in CMakeLists.txt" >&2
   exit 1
 fi
 if [ $# -gt 0 ] && [ "$1" != "v$version" ]; then

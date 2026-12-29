@@ -40,7 +40,7 @@ if ($env:G2FRESH_SIGN_THUMBPRINT) {
 
 # a timestamp server that does not answer fails the signature: try again a few times
 for ($attempt = 1; ; $attempt++) {
-    & $signtool sign @how /fd SHA256 /tr $timestamp /td SHA256 /d 'G2fresh' /du 'https://github.com/r0main-f/G2fresh' @Files
+    & $signtool sign @how /fd SHA256 /tr $timestamp /td SHA256 /d 'G2-extended' /du 'https://github.com/sgtbilge/G2-extended' @Files
     if ($LASTEXITCODE -eq 0) { break }
     if ($attempt -ge 4) { throw "sign.ps1: signtool failed (exit code $LASTEXITCODE)" }
     Start-Sleep -Seconds (5 * $attempt)

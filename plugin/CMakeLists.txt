@@ -12,9 +12,9 @@ if(TARGET g2emu)
 endif()
 
 juce_add_plugin(G2Editor
-  PRODUCT_NAME "G2fresh"
-  COMPANY_NAME "G2fresh"
-  BUNDLE_ID "org.g2fresh.editor"
+  PRODUCT_NAME "G2-extended"
+  COMPANY_NAME "G2-extended"
+  BUNDLE_ID "com.triangulum-research.g2-extended"
   # The app's icon (macOS .icns, Windows .ico), made by JUCE from the PNG; its source is icon/G2fresh.svg.
   ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/icon/G2fresh.png"
   PLUGIN_MANUFACTURER_CODE G2fr
@@ -24,7 +24,7 @@ juce_add_plugin(G2Editor
   # are side-chain buses in a host; the stand-alone app takes them from the audio device, which macOS allows
   # only with this text in the Info.plist.
   MICROPHONE_PERMISSION_ENABLED TRUE
-  MICROPHONE_PERMISSION_TEXT "G2fresh plays the audio inputs through the emulated Nord Modular G2's IN 1-4 (vocoders, effects)."
+  MICROPHONE_PERMISSION_TEXT "G2-extended plays the audio inputs through the emulated Nord Modular G2's IN 1-4 (vocoders, effects)."
   IS_SYNTH TRUE
   NEEDS_MIDI_INPUT TRUE
   NEEDS_MIDI_OUTPUT ${G2_PLUGIN_MIDI_OUTPUT}

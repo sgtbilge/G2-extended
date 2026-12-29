@@ -107,7 +107,7 @@ jobs:
           fi
           run=""; [ "$RUNNER_OS" = Linux ] && run="xvfb-run -a"
           $run "./$bin" --strictness-level 5 --validate-in-process \
-            --validate build/plugin/G2Editor_artefacts/Release/VST3/G2fresh.vst3
+            --validate build/plugin/G2Editor_artefacts/Release/VST3/G2-extended.vst3
 
       # Packaging (tools/package/, docs/RELEASING.md): the installers and the archives, into dist/. g2bridge (the
       # process that owns the G2's USB connection) ships next to the stand-alone app's executable and in each
@@ -178,7 +178,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: G2fresh-${{ runner.os }}
+          name: G2-extended-${{ runner.os }}
           path: dist/*
           if-no-files-found: error
 
@@ -206,12 +206,12 @@ jobs:
         run: |
           files=()
           for f in macOS-universal.pkg macOS-universal.zip Windows-x64-setup.exe Windows-x64.zip Linux-x64.tar.gz; do
-            if [ ! -f "dist/G2fresh-$VERSION-$f" ]; then
-              echo "::error::the builds did not make G2fresh-$VERSION-$f"
+            if [ ! -f "dist/G2-extended-$VERSION-$f" ]; then
+              echo "::error::the builds did not make G2-extended-$VERSION-$f"
               ls -l dist
               exit 1
             fi
-            files+=("dist/G2fresh-$VERSION-$f")
+            files+=("dist/G2-extended-$VERSION-$f")
           done
           # the notes start with how each system's packages are signed, as the packaging scripts say it
           {
