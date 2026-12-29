@@ -1,6 +1,6 @@
-# G2fresh: working rules
+# G2-extended (G2fresh spinoff): working rules
 
-G2fresh is an editor for the Clavia Nord Modular G2 (C++20, JUCE: stand-alone app, VST3, AU) with an emulator of the whole G2 (`emu/g2emu`) that runs the user's own copy of Clavia's OS 1.62 and is the sound engine. Layout and user documentation: `README.md`. Research notes: `re/notes/`.
+G2-extended is a spinoff of G2fresh for the Clavia Nord Modular G2 / G2X (C++20, JUCE: stand-alone app, VST3, AU) with an emulator of the whole G2 (`emu/g2emu`) that runs either Clavia's OS 1.62 or augmented `G2X+ v2.00` `.nmg2` firmware. Layout and user documentation: `README.md`. Research notes: `re/notes/`.
 
 ## Rules that decide the work
 
@@ -38,7 +38,7 @@ ctest --test-dir build -j4
   - `G2_EXTRA_CORPUS=<folder of .pch2/.prf2>`: more patch files for the file tests.
 - Copy the `.dmg` to a scratch folder first and point the variables there: a new binary reading `~/Downloads` raises a macOS privacy prompt.
 - The plugin in a host, as a DAW uses it (always with a patch that sounds by itself, otherwise silence is the right answer):
-  `build/tools/plugintest/g2plugintest_artefacts/Release/g2plugintest.app/Contents/MacOS/g2plugintest build/plugin/G2Editor_artefacts/Release/VST3/G2fresh.vst3 "bench/hardware-pack/patches/B01 Level Ref.pch2"` (`--inputs <patch>`, `--outputs <patch>`, `--restore <state>` are its other modes).
+  `build/tools/plugintest/g2plugintest_artefacts/Release/g2plugintest.app/Contents/MacOS/g2plugintest build/plugin/G2Editor_artefacts/Release/VST3/G2-extended.vst3 "bench/hardware-pack/patches/B01 Level Ref.pch2"` (`--inputs <patch>`, `--outputs <patch>`, `--restore <state>` are its other modes).
 - Real-time results (dropouts, latency, speed) are only valid on a quiet machine: check the load average first, and never measure while other agents build.
 - `python3 tools/benchpack/expected.py --check` re-renders the bench pack through the emulator and compares.
 - Windows and Linux are built by CI only: write `(std::min)`/`(std::max)` where `windows.h` may be included, and no POSIX-only calls outside guarded code.

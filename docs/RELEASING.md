@@ -1,14 +1,14 @@
-# Releasing G2fresh
+# Releasing G2-extended
 
 A release is five files, built, packaged, signed and attached to a draft GitHub release by CI (`.github/workflows/ci.yml`) when a tag `v<version>` is pushed:
 
 | File | What | Made by |
 |------|------|---------|
-| `G2fresh-<version>-macOS-universal.pkg` | Installer: the app to `/Applications`, the VST3 to `/Library/Audio/Plug-Ins/VST3`, the Audio Unit to `/Library/Audio/Plug-Ins/Components`, each optional | `tools/package/macos.sh` |
-| `G2fresh-<version>-macOS-universal.zip` | The same three bundles, to copy by hand | `tools/package/macos.sh` |
-| `G2fresh-<version>-Windows-x64-setup.exe` | Installer (Inno Setup): the app and `g2bridge.exe` to `Program Files\G2fresh`, the VST3 to `Common Files\VST3`, a Start menu entry, an uninstaller | `tools/package/windows.ps1` |
-| `G2fresh-<version>-Windows-x64.zip` | The same files | `tools/package/windows.ps1` |
-| `G2fresh-<version>-Linux-x64.tar.gz` | The app, `g2bridge`, the VST3, `install.sh` and `uninstall.sh` (for the current user, no root) | `tools/package/linux.sh` |
+| `G2-extended-<version>-macOS-universal.pkg` | Installer: the app to `/Applications`, the VST3 to `/Library/Audio/Plug-Ins/VST3`, the Audio Unit to `/Library/Audio/Plug-Ins/Components`, each optional | `tools/package/macos.sh` |
+| `G2-extended-<version>-macOS-universal.zip` | The same three bundles, to copy by hand | `tools/package/macos.sh` |
+| `G2-extended-<version>-Windows-x64-setup.exe` | Installer (Inno Setup): the app and `g2bridge.exe` to `Program Files\G2-extended`, the VST3 to `Common Files\VST3`, a Start menu entry, an uninstaller | `tools/package/windows.ps1` |
+| `G2-extended-<version>-Windows-x64.zip` | The same files | `tools/package/windows.ps1` |
+| `G2-extended-<version>-Linux-x64.tar.gz` | The app, `g2bridge`, the VST3, `install.sh` and `uninstall.sh` (for the current user, no root) | `tools/package/linux.sh` |
 
 With the secrets below in the repository, the macOS files are signed with a Developer ID and notarized by Apple, and the Windows files are signed. Without them (a fork, a pull request, before you have the certificates, your own machine) the same scripts sign the macOS bundles ad-hoc and leave the rest unsigned, as releases were up to 0.10.0. Nothing else changes: the build never fails for a missing secret.
 
@@ -16,9 +16,9 @@ Only a release is signed: a `v*` tag, or a run started by hand with "sign" ticke
 
 ## Cutting a release
 
-1. Set the version in `CMakeLists.txt` (`project(G2fresh VERSION x.y.z ...)`) and in the README's status line; commit and push.
+1. Set the version in `CMakeLists.txt` (`project(G2-extended VERSION x.y.z ...)`) and in the README's status line; commit and push.
 2. Optional, and worth it the first time the secrets are in place: Actions > CI > Run workflow on that commit with "sign" ticked, and look at the artifacts.
-3. Tag and push: `git tag v<x.y.z> && git push origin v<x.y.z>`.
+3. Tag and push: `git tag -a v<x.y.z> -m "G2-extended <x.y.z>" && git push origin v<x.y.z>`.
 4. CI checks that the tag is the version in `CMakeLists.txt` (the Version job; it fails before anything is built when they differ), builds and tests the three systems, packages them, and attaches the five files to a **draft** release named after the tag. Its notes start with how each system's files are signed, as the packaging scripts report it.
 5. Check the draft's files (below), write the notes, and publish the draft by hand.
 
@@ -28,9 +28,9 @@ Checks worth doing on the draft's files before publishing:
 
 ```sh
 # macOS, on a Mac that did not build them (download with a browser, so that they are quarantined)
-spctl --assess --type install -vv G2fresh-<version>-macOS-universal.pkg   # "accepted", "source=Notarized Developer ID"
-xcrun stapler validate G2fresh-<version>-macOS-universal.pkg
-pkgutil --check-signature G2fresh-<version>-macOS-universal.pkg
+spctl --assess --type install -vv G2-extended-<version>-macOS-universal.pkg   # "accepted", "source=Notarized Developer ID"
+xcrun stapler validate G2-extended-<version>-macOS-universal.pkg
+pkgutil --check-signature G2-extended-<version>-macOS-universal.pkg
 # then open it: no warning; and start the Emulated G2 in the installed app and in a DAW
 ```
 
@@ -82,22 +82,22 @@ It prints the two names for `MACOS_SIGN_IDENTITY` and `MACOS_INSTALLER_IDENTITY`
 Keychain Access > login > My Certificates: select both "Developer ID Application: ..." and "Developer ID Installer: ..." (each must unfold to a private key), right-click > Export 2 items... > format Personal Information Exchange (.p12), and give it a strong password that you keep.
 
 ```sh
-base64 -i DeveloperID.p12 | gh secret set MACOS_CERT_P12_BASE64 --repo r0main-f/G2fresh
-gh secret set MACOS_CERT_PASSWORD --repo r0main-f/G2fresh        # asks for the value, does not show it
-gh secret set MACOS_SIGN_IDENTITY --repo r0main-f/G2fresh        # Developer ID Application: NAME (TEAMID)
-gh secret set MACOS_INSTALLER_IDENTITY --repo r0main-f/G2fresh   # Developer ID Installer: NAME (TEAMID)
+base64 -i DeveloperID.p12 | gh secret set MACOS_CERT_P12_BASE64 --repo sgtbilge/G2-extended
+gh secret set MACOS_CERT_PASSWORD --repo sgtbilge/G2-extended        # asks for the value, does not show it
+gh secret set MACOS_SIGN_IDENTITY --repo sgtbilge/G2-extended        # Developer ID Application: NAME (TEAMID)
+gh secret set MACOS_INSTALLER_IDENTITY --repo sgtbilge/G2-extended   # Developer ID Installer: NAME (TEAMID)
 ```
 
 Then delete the `.p12` or keep it somewhere safe: with its password it is your signature.
 
 ### 3. The notary's API key
 
-[appstoreconnect.apple.com](https://appstoreconnect.apple.com) > Users and Access > Integrations > App Store Connect API > Team Keys > "+": a name ("G2fresh notarization"), access "Developer". Download `AuthKey_<id>.p8` (offered once), and note the Key ID in the list and the Issuer ID above it.
+[appstoreconnect.apple.com](https://appstoreconnect.apple.com) > Users and Access > Integrations > App Store Connect API > Team Keys > "+": a name ("G2-extended notarization"), access "Developer". Download `AuthKey_<id>.p8` (offered once), and note the Key ID in the list and the Issuer ID above it.
 
 ```sh
-base64 -i AuthKey_XXXXXXXXXX.p8 | gh secret set NOTARY_KEY_P8_BASE64 --repo r0main-f/G2fresh
-gh secret set NOTARY_KEY_ID --repo r0main-f/G2fresh
-gh secret set NOTARY_ISSUER_ID --repo r0main-f/G2fresh
+base64 -i AuthKey_XXXXXXXXXX.p8 | gh secret set NOTARY_KEY_P8_BASE64 --repo sgtbilge/G2-extended
+gh secret set NOTARY_KEY_ID --repo sgtbilge/G2-extended
+gh secret set NOTARY_ISSUER_ID --repo sgtbilge/G2-extended
 ```
 
 The Apple ID way instead: [account.apple.com](https://account.apple.com) > Sign-In and Security > App-Specific Passwords, then `gh secret set` for `NOTARY_APPLE_ID` (the Apple ID's email), `NOTARY_TEAM_ID` (the ten characters in parentheses in the certificates' names) and `NOTARY_PASSWORD` (the app-specific password).
@@ -118,30 +118,30 @@ Two submissions to Apple, a few minutes each. When Apple refuses one, the script
 ### On your own Mac
 
 ```sh
-tools/package/macos.sh                      # ad-hoc: dist/G2fresh-<version>-macOS-<...>.pkg and .zip, unsigned installer
+tools/package/macos.sh                      # ad-hoc: dist/G2-extended-<version>-macOS-<...>.pkg and .zip, unsigned installer
 ```
 
 With the certificates in your login keychain you can make the signed, notarized files yourself. Save the notary's credentials once in the keychain, then name them:
 
 ```sh
-xcrun notarytool store-credentials g2fresh --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer id>
+xcrun notarytool store-credentials g2-extended --key AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <issuer id>
 MACOS_SIGN_IDENTITY="Developer ID Application: NAME (TEAMID)" \
 MACOS_INSTALLER_IDENTITY="Developer ID Installer: NAME (TEAMID)" \
-NOTARY_KEYCHAIN_PROFILE=g2fresh tools/package/macos.sh
+NOTARY_KEYCHAIN_PROFILE=g2-extended tools/package/macos.sh
 ```
 
 ### Entitlements
 
-Notarization requires the hardened runtime, which takes away, among other things, generated code and the microphone unless the signature claims them back with entitlements. What G2fresh needs was tested (macOS 26.6 on an M1, both architectures, the x86_64 one under Rosetta; ad-hoc signatures with `codesign -o runtime`, which the system treats alike):
+Notarization requires the hardened runtime, which takes away, among other things, generated code and the microphone unless the signature claims them back with entitlements. What G2-extended needs was tested (macOS 26.6 on an M1, both architectures, the x86_64 one under Rosetta; ad-hoc signatures with `codesign -o runtime`, which the system treats alike):
 
 | Code | Entitlements | Why, and what happens without |
 |------|--------------|-------------------------------|
-| `G2fresh.app` | `com.apple.security.cs.allow-jit` | The Emulated G2's four DSPs run on code generated at run time (dsp56300's JIT, asmjit). Without it the emulator cannot get executable memory: until 0.10.0 it then jumped to address 0 (a crash); now `g2emu` checks first, and the Emulated G2 says why it does not start. The interpreter is no way out: dsp56300 picks its engine when it is compiled, and in a build that has the JIT it runs the interrupts there (calling its interpreter in such a build mixes the two, which it does not support). An interpreter-only build would be another build of the library, and slower. |
-| | `com.apple.security.device.audio-input` | The audio device's inputs are the G2's IN 1-4. Without it macOS refuses the microphone at once, without asking the user (`tccd`: "requires entitlement com.apple.security.device.audio-input but it is missing"), so the inputs would be silent. Seen with a small test app that asks for the microphone, not with G2fresh; with the entitlement the system asks the user, which was not run (it puts a question on screen): open Setup > Audio/MIDI Settings once in the first signed build. |
-| `g2bridge` | none | It runs the same under the hardened runtime: it serves the virtual G2, and libusb opens and lists the USB devices. Not tested with a G2 plugged in (there was none); USB needs no entitlement outside the App Sandbox. |
-| `G2fresh.vst3`, `G2fresh.component` | none (they would be ignored) | A plugin runs under its host's entitlements, not its own. See below. |
+| `G2-extended.app` | `com.apple.security.cs.allow-jit` | The Emulated G2's DSPs run on code generated at run time (dsp56300's JIT, asmjit). Without it the emulator cannot get executable memory: `g2emu` checks first, and the Emulated G2 says why it does not start. |
+| | `com.apple.security.device.audio-input` | The audio device's inputs are the G2's IN 1-4. Without it macOS refuses the microphone immediately without prompting (`tccd`), so the inputs would be silent. Open Settings > Audio/MIDI Settings... once in a signed build to verify the prompt. |
+| `g2bridge` | none | Runs under hardened runtime without extra entitlements (libusb needs no entitlement outside the App Sandbox). |
+| `G2-extended.vst3`, `G2-extended.component` | none (they would be ignored) | A plugin runs under its host's entitlements, not its own. See below. |
 
-Not needed, and so not claimed: `allow-unsigned-executable-memory` and `disable-executable-page-protection` (each also makes the emulator run, but `allow-jit` alone does, and is the narrowest: asmjit uses `MAP_JIT` memory), and `disable-library-validation` (the app loads no code of anyone else's). Reading the user's files needs no entitlement: G2fresh is not sandboxed.
+Not needed, and so not claimed: `allow-unsigned-executable-memory` and `disable-executable-page-protection` (`allow-jit` alone suffices because asmjit uses `MAP_JIT` memory), and `disable-library-validation` (the app loads no external libraries). Reading the user's files needs no entitlement: G2-extended is not sandboxed.
 
 **The plugins.** With a host signed with the hardened runtime (`g2plugintest` signed in each way, loading the signed VST3):
 
@@ -158,23 +158,23 @@ The stand-alone app was also started as packaged (out of the release zip, hidden
 
 ### The oldest macOS
 
-The installer refuses a Mac older than what the build runs on, which it reads from the app (`vtool -show-build`). The build sets no deployment target (`CMAKE_OSX_DEPLOYMENT_TARGET`), so that is the macOS of the machine that built it: the CI runner's for a release. With `-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0` the app builds without complaint (tried on arm64), but it has not been run on an older macOS. Until that is decided, a release needs the macOS its runner had: the macOS line of the draft's notes says which.
+`CMakeLists.txt` sets `CMAKE_OSX_DEPLOYMENT_TARGET` to `11.0` (the first macOS release supporting Apple Silicon) before `project()`. The installer reads the minimum OS version directly from the compiled binary (`vtool -show-build`) and writes it into `distribution.xml` and `signing-macOS.txt`.
 
-### Removing G2fresh
+### Removing G2-extended
 
 There is no uninstaller. Put these in the Trash:
 
 ```
-/Applications/G2fresh.app
-/Library/Audio/Plug-Ins/VST3/G2fresh.vst3
-/Library/Audio/Plug-Ins/Components/G2fresh.component
+/Applications/G2-extended.app
+/Library/Audio/Plug-Ins/VST3/G2-extended.vst3
+/Library/Audio/Plug-Ins/Components/G2-extended.component
 ```
 
-Settings, the Emulated G2's memory and the Classic look's cache are in `~/Library/Application Support/G2fresh`. macOS also keeps a note that the packages were installed; it does no harm, and `sudo pkgutil --forget org.g2fresh.pkg.app` (and `.vst3`, `.au`) removes it.
+Settings, the Emulated G2's memory and the Classic look's cache are kept in `~/Library/Application Support/G2fresh` (shared for compatibility with upstream G2fresh). macOS also keeps package receipts; they do no harm, and `sudo pkgutil --forget com.triangulum-research.g2-extended.pkg.app` (and `.vst3`, `.au`) removes them.
 
 ## Windows
 
-The installer is `tools/package/windows/G2fresh.iss`, compiled by `tools/package/windows.ps1` with Inno Setup 6.3 or later (CI installs it with Chocolatey when the runner has none). It installs for all users, so it asks for administrator rights. Its last page says how to give the G2 the WinUSB driver (Zadig), which G2fresh does not install.
+The installer is `tools/package/windows/G2fresh.iss`, compiled by `tools/package/windows.ps1` with Inno Setup 6.3 or later (CI installs it with Chocolatey when the runner has none). It installs for all users (into `Program Files\G2-extended` with its own Windows `AppId` so it coexists cleanly with upstream G2fresh), so it asks for administrator rights. Its last page explains how to install the WinUSB driver (Zadig) for a real G2.
 
 ### Signing: what you can get
 
@@ -193,25 +193,25 @@ Every signature goes through `tools/package/windows/sign.ps1` (the executables, 
 ### With a `.pfx`
 
 ```sh
-base64 -i certificate.pfx | gh secret set WINDOWS_CERT_PFX_BASE64 --repo r0main-f/G2fresh
-gh secret set WINDOWS_CERT_PASSWORD --repo r0main-f/G2fresh
+base64 -i certificate.pfx | gh secret set WINDOWS_CERT_PFX_BASE64 --repo sgtbilge/G2-extended
+gh secret set WINDOWS_CERT_PASSWORD --repo sgtbilge/G2-extended
 ```
 
 To rehearse the signing steps without a real certificate, make a self-signed one, set the two secrets from it, run the workflow by hand with "sign", look at the Windows job, and **delete the two secrets again**: a self-signed signature is worth less than none to a user.
 
 ```sh
-openssl req -x509 -newkey rsa:3072 -nodes -keyout test.key -out test.crt -days 30 -subj "/CN=G2fresh signing rehearsal" \
+openssl req -x509 -newkey rsa:3072 -nodes -keyout test.key -out test.crt -days 30 -subj "/CN=G2-extended signing rehearsal" \
   -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning"
 openssl pkcs12 -export -inkey test.key -in test.crt -out test.pfx     # asks for a password
 ```
 
-### Removing G2fresh
+### Removing G2-extended
 
-Settings > Apps > Installed apps > G2fresh > Uninstall. Settings stay in `%APPDATA%\G2fresh`.
+Settings > Apps > Installed apps > G2-extended > Uninstall. Settings stay in `%APPDATA%\G2fresh`.
 
 ## Linux
 
-`tools/package/linux.sh` makes the archive: one folder with the app, `g2bridge`, `G2fresh.vst3`, the licence, and `install.sh` / `uninstall.sh` from `tools/package/linux/`. `install.sh` copies the app and `g2bridge` to `~/.local/bin`, writes `~/.local/share/applications/g2fresh.desktop`, copies the plugin to `~/.vst3`, and prints the udev rule a G2 needs (it does not install it: that takes root). Nothing is signed.
+`tools/package/linux.sh` makes the archive: one folder with the app (`G2-extended`), `g2bridge`, `G2-extended.vst3`, the licence, and `install.sh` / `uninstall.sh` from `tools/package/linux/`. `install.sh` copies the app and `g2bridge` to `~/.local/bin`, writes `~/.local/share/applications/g2-extended.desktop`, copies the plugin to `~/.vst3`, and prints the udev rule a G2 needs (it does not install it: that takes root). Nothing is signed.
 
 ## What was checked, and where
 

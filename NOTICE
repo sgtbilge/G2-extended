@@ -1,4 +1,8 @@
-G2fresh: a modern editor for the Clavia Nord Modular G2
+G2-extended: an editor and emulator for the Clavia Nord Modular G2 / G2X
+(including augmented G2X+ v2.00 firmware), spun off from G2fresh
+(https://github.com/r0main-f/G2fresh).
+
+Original G2fresh project:
 Copyright (C) 2026 Romain Faraut and contributors
 
 This program is free software: you can redistribute it and/or modify it under
