@@ -1520,6 +1520,112 @@ void clearKnob(Patch& patch, int knob)
     }
 }
 
+void moveKnob(Patch& patch, int fromKnob, int toKnob)
+{
+    if (fromKnob == toKnob || fromKnob < 0 || toKnob < 0
+        || static_cast<std::size_t>(fromKnob) >= patch.knobs.size()
+        || static_cast<std::size_t>(toKnob) >= patch.knobs.size())
+        return;
+    const auto a = patch.knobs[static_cast<std::size_t>(fromKnob)];
+    const auto b = patch.knobs[static_cast<std::size_t>(toKnob)];
+    if (!a && !b)
+        return;
+    clearKnob(patch, fromKnob);
+    clearKnob(patch, toKnob);
+    if (a) {
+        if (a->assignType == kKnobToLed) {
+            live::record(live::KnobAssign{toKnob, static_cast<Location>(a->location), a->module, a->param, a->assignType},
+                         live::KnobDeassign{toKnob});
+            patch.knobs[static_cast<std::size_t>(toKnob)] = *a;
+        } else {
+            assignKnob(patch, toKnob, static_cast<Location>(a->location), a->module, a->param);
+        }
+    }
+    if (b) {
+        if (b->assignType == kKnobToLed) {
+            live::record(live::KnobAssign{fromKnob, static_cast<Location>(b->location), b->module, b->param, b->assignType},
+                         live::KnobDeassign{fromKnob});
+            patch.knobs[static_cast<std::size_t>(fromKnob)] = *b;
+        } else {
+            assignKnob(patch, fromKnob, static_cast<Location>(b->location), b->module, b->param);
+        }
+    }
+}
+
+void autoAssignMidiCcsFromKnobs(Patch& patch)
+{
+    auto used = [&](u8 cc) {
+        return std::any_of(patch.controllers.begin(), patch.controllers.end(), [&](const CtrlAssign& a) { return a.cc == cc; });
+    };
+    for (int k = 0; k < static_cast<int>(patch.knobs.size()); ++k) {
+        const auto target = knobTarget(patch, k);
+        if (!target)
+            continue;
+        if (!canAssignMidiCc(patch, target->location, target->module, target->param)
+            || midiCcOf(patch, target->location, target->module, target->param))
+            continue;
+        for (int n = 0; n < 120; ++n) {
+            const auto cc = static_cast<u8>(n);
+            if (isValidMidiCc(cc) && !isPreAssignedMidiCc(cc) && !used(cc)) {
+                assignMidiCc(patch, cc, target->location, target->module, target->param);
+                break;
+            }
+        }
+    }
+}
+
+std::optional<int> globalKnobOf(const Performance& perf, int slot, Location loc, u8 module, u8 param)
+{
+    for (std::size_t i = 0; i < perf.globalKnobs.size(); ++i)
+        if (const auto& k = perf.globalKnobs[i];
+            k && k->assignType != kKnobToLed && k->slot == static_cast<u8>(slot)
+            && sameTarget(k->location, k->module, k->param, loc, module, param))
+            return static_cast<int>(i);
+    return std::nullopt;
+}
+
+void assignGlobalKnob(Performance& perf, int knob, int slot, Location loc, u8 module, u8 param)
+{
+    if (slot < 0 || slot >= 4)
+        throw std::invalid_argument("no such slot");
+    checkParam(perf.slots[static_cast<std::size_t>(slot)], loc, module, param);
+    if (perf.globalKnobs.size() < static_cast<std::size_t>(kKnobCount))
+        perf.globalKnobs.resize(static_cast<std::size_t>(kKnobCount));
+    if (knob < 0 || static_cast<std::size_t>(knob) >= perf.globalKnobs.size())
+        throw std::invalid_argument("no such knob");
+    if (const auto old = globalKnobOf(perf, slot, loc, module, param))
+        perf.globalKnobs[static_cast<std::size_t>(*old)].reset();
+    perf.globalKnobs[static_cast<std::size_t>(knob)] =
+        KnobAssign{static_cast<u8>(loc), module, 0, param, static_cast<u8>(slot)};
+}
+
+void clearGlobalKnob(Performance& perf, int knob)
+{
+    if (knob >= 0 && static_cast<std::size_t>(knob) < perf.globalKnobs.size())
+        perf.globalKnobs[static_cast<std::size_t>(knob)].reset();
+}
+
+void moveGlobalKnob(Performance& perf, int fromKnob, int toKnob)
+{
+    if (perf.globalKnobs.size() < static_cast<std::size_t>(kKnobCount))
+        perf.globalKnobs.resize(static_cast<std::size_t>(kKnobCount));
+    if (fromKnob == toKnob || fromKnob < 0 || toKnob < 0
+        || static_cast<std::size_t>(fromKnob) >= perf.globalKnobs.size()
+        || static_cast<std::size_t>(toKnob) >= perf.globalKnobs.size())
+        return;
+    std::swap(perf.globalKnobs[static_cast<std::size_t>(fromKnob)],
+              perf.globalKnobs[static_cast<std::size_t>(toKnob)]);
+}
+
+std::string globalTargetName(const Performance& perf, const KnobAssign& a)
+{
+    if (a.slot >= 4)
+        return {};
+    const char prefix[4] = {static_cast<char>('A' + a.slot), ':', ' ', '\0'};
+    const auto name = targetName(perf.slots[a.slot], Target{static_cast<Location>(a.location), a.module, a.param});
+    return name.empty() ? std::string() : std::string(prefix) + name;
+}
+
 void autoAssignMidiCcs(Patch& patch, Location loc, std::span<const u8> modules)
 {
     auto used = [&](u8 cc) {

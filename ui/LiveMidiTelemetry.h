@@ -42,6 +42,15 @@ struct LiveMidiSnapshot {
         return (std::max)(channelPressure, keys[static_cast<std::size_t>(note)].polyPressure);
     }
 
+    // True when `note` is driven by per-key Polyphonic Aftertouch (0xA0) rather than Channel AT (0xD0).
+    bool isPolyPressureOn(int note) const
+    {
+        if (note < 0 || note >= 128)
+            return false;
+        const float poly = keys[static_cast<std::size_t>(note)].polyPressure;
+        return poly > 0.01f && poly >= channelPressure;
+    }
+
     int heldCount() const
     {
         int n = 0;
@@ -127,6 +136,16 @@ struct KeyFillStyle {
     RgbaF bottom{};
 };
 
+struct KeyPressureStyle {
+    bool visible = false;
+    bool isPoly = false;         // true: electric cyan (PolyAT 0xA0); false: hot coral-amber (Channel AT 0xD0)
+    float fillFraction = 0.0f;   // 0 .. 1 inside the unoccluded front-face pressure meter trough
+    RgbaF barTop{};              // bright top of the pressure meter bar
+    RgbaF barBottom{};           // deeper base of the pressure meter bar
+    RgbaF crest{};               // high-contrast glowing meniscus line at the top of the bar
+    RgbaF rimGlow{};             // subtle halo around the active key
+};
+
 // Warm amber key-on gradient (matching EigenGoom's PianoKeyboard / Theme):
 // velocity sets opacity and fills the bottom third; aftertouch pressure grows the fill up the key
 // and shifts the amber progressively brighter and more vivid. Sustained-only keys dim slightly so
@@ -140,13 +159,56 @@ inline KeyFillStyle computeKeyFill(bool isBlack, bool held, bool sustained, floa
     KeyFillStyle out;
     out.heightFraction = (1.0f + 2.0f * p) / 3.0f;
     if (!isBlack) {
-        const float alpha = (std::min)(1.0f, 0.22f + 0.78f * v + 0.25f * p) * sustainScale;
-        out.top    = {1.00f,            0.88f - 0.18f * p, 0.65f - 0.53f * p, alpha};
-        out.bottom = {0.96f + 0.04f * p, 0.72f - 0.20f * p, 0.35f - 0.33f * p, alpha};
+        // Keep velocity base warm & translucent so the dedicated PolyAT meter pops crisply above it
+        const float alpha = (std::min)(0.85f, 0.18f + 0.58f * v + 0.12f * p) * sustainScale;
+        out.top    = {1.00f,            0.86f - 0.16f * p, 0.58f - 0.44f * p, alpha};
+        out.bottom = {0.96f + 0.04f * p, 0.70f - 0.18f * p, 0.30f - 0.26f * p, alpha};
     } else {
-        const float alpha = (std::min)(1.0f, 0.26f + 0.74f * v + 0.25f * p) * sustainScale;
+        const float alpha = (std::min)(0.88f, 0.24f + 0.58f * v + 0.12f * p) * sustainScale;
         out.top    = {0.85f + 0.15f * p, 0.50f + 0.18f * p, 0.14f - 0.08f * p, alpha};
         out.bottom = {0.45f + 0.40f * p, 0.24f + 0.18f * p, 0.06f - 0.04f * p, alpha};
+    }
+    return out;
+}
+
+// High-clarity per-key pressure gauge rendered directly in the unoccluded front face of each key:
+//   - PolyAT (0xA0): electric cyan -> white-cyan crest (complements Nord Red & contrasts sharply with amber velocity)
+//   - Channel AT (0xD0): hot coral-orange -> bright gold crest (clearly distinct from per-key PolyAT)
+inline KeyPressureStyle computeKeyPressure(bool isBlack, bool held, bool sustained, float pressure, bool isPoly)
+{
+    KeyPressureStyle out;
+    const float p = std::clamp(pressure, 0.0f, 1.0f);
+    if (p <= 0.01f)
+        return out;
+    const float sustainScale = (!held && sustained) ? 0.65f : 1.0f;
+    out.visible = true;
+    out.isPoly = isPoly;
+    out.fillFraction = p;
+
+    if (isPoly) {
+        if (!isBlack) {
+            out.barTop    = {0.10f + 0.45f * p, 0.88f + 0.12f * p, 1.00f, 0.96f * sustainScale};
+            out.barBottom = {0.00f,             0.54f + 0.16f * p, 0.90f + 0.10f * p, 0.96f * sustainScale};
+            out.crest     = {0.85f,             0.99f,             1.00f, (0.80f + 0.20f * p) * sustainScale};
+            out.rimGlow   = {0.05f,             0.78f,             1.00f, (0.35f + 0.55f * p) * sustainScale};
+        } else {
+            out.barTop    = {0.35f + 0.55f * p, 0.95f + 0.05f * p, 1.00f, 0.98f * sustainScale};
+            out.barBottom = {0.04f,             0.64f + 0.18f * p, 0.96f, 0.98f * sustainScale};
+            out.crest     = {0.95f,             1.00f,             1.00f, (0.85f + 0.15f * p) * sustainScale};
+            out.rimGlow   = {0.20f,             0.92f,             1.00f, (0.45f + 0.55f * p) * sustainScale};
+        }
+    } else {
+        if (!isBlack) {
+            out.barTop    = {1.00f, 0.56f - 0.18f * p, 0.14f, 0.95f * sustainScale};
+            out.barBottom = {0.94f, 0.24f - 0.06f * p, 0.08f, 0.95f * sustainScale};
+            out.crest     = {1.00f, 0.93f,             0.68f, (0.80f + 0.20f * p) * sustainScale};
+            out.rimGlow   = {1.00f, 0.42f,             0.12f, (0.30f + 0.50f * p) * sustainScale};
+        } else {
+            out.barTop    = {1.00f, 0.68f - 0.10f * p, 0.22f, 0.98f * sustainScale};
+            out.barBottom = {0.95f, 0.30f,             0.10f, 0.98f * sustainScale};
+            out.crest     = {1.00f, 0.95f,             0.75f, (0.85f + 0.15f * p) * sustainScale};
+            out.rimGlow   = {1.00f, 0.52f,             0.16f, (0.40f + 0.55f * p) * sustainScale};
+        }
     }
     return out;
 }

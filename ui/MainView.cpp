@@ -1,7 +1,7 @@
 #include "MainView.h"
 
 #include "BackgroundMenu.h"
-#include "BankBrowser.h"
+#include "CableColours.h"
 
 #include "g2/proto/logging_transport.hpp"
 #include "CableLayout.h"
@@ -19,6 +19,9 @@
 #include "ZoomFit.h"
 
 #include "g2/patch_load.hpp"
+
+#include <algorithm>
+#include <cmath>
 
 namespace g2ui {
 namespace {
@@ -50,6 +53,157 @@ const juce::String kMorphKeyName = "Ctrl";
 #endif
 
 } // namespace
+
+// Classic toolbar cable-visibility strip (manual p62): 7 colored toggles + H (Hide All) + S (Shake).
+class MainView::CableToolbar : public juce::Component, public juce::SettableTooltipClient {
+public:
+    explicit CableToolbar(MainView& owner) : owner_(owner)
+    {
+        setTooltip("Toggle cable colors (click dots), Hide All cables (H / Space), or Shake curved cables (S / Ctrl+Space)");
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+
+    static constexpr int kWidth = 7 * 15 + 4 + 22 + 2 + 22 + 6; // 161 px
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff23252a));
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(juce::Colour(0xff3b3e47));
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+
+        const auto& vis = owner_.doc_.patch().header.cablesVisible;
+        const bool allHidden = !owner_.doc_.cablesShown();
+        for (int c = 0; c < 7; ++c) {
+            const auto cell = dotRect(c);
+            const auto rgb = originalCableRgb(static_cast<g2::CableColor>(c));
+            const juce::Colour col(rgb.r, rgb.g, rgb.b);
+            const bool on = vis[static_cast<std::size_t>(c)];
+            const auto d = cell.withSizeKeepingCentre(9.5f, 9.5f);
+            if (on) {
+                g.setColour(allHidden ? col.withAlpha(0.38f) : col);
+                g.fillEllipse(d);
+            } else {
+                g.setColour(col.withAlpha(0.55f));
+                g.drawEllipse(d.reduced(0.75f), 1.3f);
+            }
+            if (hovered_ == c) {
+                g.setColour(juce::Colours::white.withAlpha(0.85f));
+                g.drawEllipse(d.expanded(1.2f), 1.0f);
+            }
+        }
+
+        auto drawBtn = [&](int idx, juce::Rectangle<float> r, const juce::String& label, bool active, bool enabled) {
+            g.setColour(active ? juce::Colour(0xffd08020)
+                               : (hovered_ == idx && enabled ? juce::Colour(0xff3e424c) : juce::Colour(0xff2e3139)));
+            g.fillRoundedRectangle(r, 3.5f);
+            g.setColour(active ? juce::Colours::white : (enabled ? juce::Colour(0xffd2d6de) : juce::Colour(0xff646973)));
+            g.setFont(theme::font(true));
+            g.drawText(label, r.toNearestInt(), juce::Justification::centred, false);
+        };
+        drawBtn(7, hideRect(), "H", allHidden, true);
+        drawBtn(8, shakeRect(), "S", false, isCurved(cableStyle()));
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override { setHover(hitAt(e.position)); }
+    void mouseExit(const juce::MouseEvent&) override { setHover(-1); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const int h = hitAt(e.position);
+        if (h >= 0 && h < 7) {
+            const auto colour = static_cast<g2::CableColor>(h);
+            const bool visible = !owner_.doc_.patch().header.cablesVisible[static_cast<std::size_t>(colour)];
+            owner_.doc_.perform(visible ? "Show cables" : "Hide cables",
+                                [&](g2::Patch& p) { g2::edit::setCablesVisible(p, colour, visible); });
+            repaint();
+        } else if (h == 7) {
+            owner_.doc_.toggleCablesShown();
+            owner_.setStatus(owner_.doc_.cablesShown() ? "Cables shown" : "All cables hidden (Space shows them)");
+            repaint();
+        } else if (h == 8 && isCurved(cableStyle())) {
+            owner_.va_.shakeCables();
+            owner_.fx_.shakeCables();
+            owner_.setStatus("Shook curved cables");
+        }
+    }
+
+private:
+    juce::Rectangle<float> dotRect(int c) const
+    {
+        return {4.0f + static_cast<float>(c) * 15.0f, 3.0f, 15.0f, static_cast<float>(getHeight() - 6)};
+    }
+    juce::Rectangle<float> hideRect() const
+    {
+        return {4.0f + 7.0f * 15.0f + 3.0f, 3.0f, 22.0f, static_cast<float>(getHeight() - 6)};
+    }
+    juce::Rectangle<float> shakeRect() const
+    {
+        return {4.0f + 7.0f * 15.0f + 27.0f, 3.0f, 22.0f, static_cast<float>(getHeight() - 6)};
+    }
+    int hitAt(juce::Point<float> p) const
+    {
+        for (int c = 0; c < 7; ++c)
+            if (dotRect(c).contains(p))
+                return c;
+        if (hideRect().contains(p))
+            return 7;
+        if (shakeRect().contains(p))
+            return 8;
+        return -1;
+    }
+    void setHover(int h)
+    {
+        if (hovered_ != h) {
+            hovered_ = h;
+            repaint();
+        }
+    }
+
+    MainView& owner_;
+    int hovered_ = -1;
+};
+
+// Classic 4-bar visual load meter (VA Cycles, VA Mem, FX Cycles, FX Mem) beside the text load readout.
+class MainView::LoadMeters : public juce::Component {
+public:
+    static constexpr int kWidth = 96;
+
+    void setValues(bool active, float vaCyc, float vaMem, float fxCyc, float fxMem)
+    {
+        active_ = active;
+        vals_ = {vaCyc, vaMem, fxCyc, fxMem};
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(juce::Colour(0xff26282c));
+        const auto area = getLocalBounds().reduced(4, 4).toFloat();
+        const float bw = (area.getWidth() - 9.0f) * 0.25f;
+        for (int i = 0; i < 4; ++i) {
+            const float x = area.getX() + static_cast<float>(i) * (bw + 3.0f);
+            const auto track = juce::Rectangle<float>(x, area.getY(), bw, area.getHeight());
+            g.setColour(juce::Colour(0xff191b1f));
+            g.fillRoundedRectangle(track, 1.5f);
+            g.setColour(juce::Colour(0xff3a3e47));
+            g.drawRoundedRectangle(track.reduced(0.5f), 1.5f, 0.8f);
+            if (!active_)
+                continue;
+            const float v = vals_[static_cast<std::size_t>(i)];
+            const float fillH = std::max(1.5f, track.getHeight() * juce::jlimit(0.0f, 1.0f, v));
+            const auto col = v > 1.0f ? juce::Colour(0xffff5a5a)
+                           : v > 0.85f ? juce::Colour(0xffffb347)
+                           : (i < 2 ? juce::Colour(0xff4fa8e8) : juce::Colour(0xffb36ad6));
+            g.setColour(col);
+            g.fillRoundedRectangle(track.withTop(track.getBottom() - fillH).reduced(1.0f, 0.5f), 1.0f);
+        }
+    }
+
+private:
+    bool active_ = false;
+    std::array<float, 4> vals_{0.0f, 0.0f, 0.0f, 0.0f};
+};
 
 MainView::MainView(PatchDocument& doc, bool standalone)
     : doc_(doc), standalone_(standalone), va_(doc, g2::Location::Va), fx_(doc, g2::Location::Fx)
@@ -105,18 +259,41 @@ MainView::MainView(PatchDocument& doc, bool standalone)
                                "live. Pick the one to see and edit (keys 1-8).");
     addAndMakeVisible(variationLabel_);
     for (int i = 0; i < g2::kUserVariations; ++i) {
-        auto* b = variations_.add(new juce::TextButton(juce::String(i + 1)));
+        auto* b = variations_.add(new VariationButton(juce::String(i + 1)));
         b->setClickingTogglesState(true);
         b->setRadioGroupId(1);
-        b->setTooltip("Variation " + juce::String(i + 1) + ": one of the patch's 8 sets of knob and setting values");
+        b->setTooltip("Variation " + juce::String(i + 1)
+                      + ": left-click to select (keys 1-8), right-click to Copy To another variation or Init");
         b->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xffd08020));
         b->onClick = [this, i] { doc_.setVariation(i); };
+        b->onPopup = [this, i, b] { showVariationMenu(i, b); };
         addAndMakeVisible(b);
     }
     // The original's Init button beside the variations: the init variation into the one shown.
     varInit_.setTooltip("Init: recall the variation init (the Init variation's values into this variation)");
     varInit_.onClick = [this] { recallVariationInit(); };
     addAndMakeVisible(varInit_);
+    cableBar_ = std::make_unique<CableToolbar>(*this);
+    addAndMakeVisible(*cableBar_);
+    clockBpm_.setRange(30, 240, 1);
+    clockBpm_.setSliderStyle(juce::Slider::IncDecButtons);
+    clockBpm_.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 44, 24);
+    clockBpm_.setTextValueSuffix(" BPM");
+    clockBpm_.setTooltip("Performance Master Clock tempo (30-240 BPM, manual p59)");
+    clockBpm_.onValueChange = [this] {
+        const auto bpm = static_cast<std::uint8_t>(clockBpm_.getValue());
+        if (const auto* perf = doc_.performance(); perf && perf->header.masterClockBpm != bpm)
+            doc_.editPerformance([bpm](g2::file::PerfHeader& h) { h.masterClockBpm = bpm; });
+    };
+    clockRun_.setClickingTogglesState(true);
+    clockRun_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2c8a4b));
+    clockRun_.setTooltip("Start / stop Performance Master Clock (R key, manual p59)");
+    clockRun_.onClick = [this] {
+        const std::uint8_t run = clockRun_.getToggleState() ? 1 : 0;
+        doc_.editPerformance([run](g2::file::PerfHeader& h) { h.masterClockRun = run; });
+    };
+    addChildComponent(clockBpm_);
+    addChildComponent(clockRun_);
     for (int i = 0; i < 4; ++i) {
         auto* b = slots_.add(new juce::TextButton(juce::String::charToString(static_cast<juce::juce_wchar>('A' + i))));
         b->setClickingTogglesState(true);
@@ -135,6 +312,8 @@ MainView::MainView(PatchDocument& doc, bool standalone)
     load_.setTooltip("Patch load as the synth reports it while the patch is live on it (\"--\" until then, as in "
                      "the original editor). View > Show Load Estimate Offline shows G2fresh's estimate instead.");
     addAndMakeVisible(load_);
+    loadMeters_ = std::make_unique<LoadMeters>();
+    addAndMakeVisible(*loadMeters_);
     synthStatus_.setFont(theme::font());
     synthStatus_.setColour(juce::Label::backgroundColourId, juce::Colour(0xff26282c));
     synthStatus_.setTooltip("The connection to the G2 (Synth menu). \"live\": edits go to the synth as you make them.");
@@ -224,9 +403,9 @@ MainView::MainView(PatchDocument& doc, bool standalone)
     addAndMakeVisible(colourButton_);
     addAndMakeVisible(bucketButton_);
     addAndMakeVisible(mutatorButton_);
-    // Edit / Live: the patch, or the emulated G2 as an instrument
+    // Edit / Live: the patch, or the front panel and keyboard (Emulated G2 or hardware G2 on USB)
     editButton_.setTooltip("Edit the patch: modules and cables (Cmd L switches)");
-    liveButton_.setTooltip("Play the Emulated G2: its front panel and a keyboard (Cmd L switches)");
+    liveButton_.setTooltip("Live front panel and keyboard: plays the Emulated G2 or syncs with a connected G2 on USB (Cmd L switches)");
     for (auto* b : {&editButton_, &liveButton_}) {
         b->setClickingTogglesState(false);
         b->setRadioGroupId(4711);
@@ -274,11 +453,15 @@ MainView::~MainView()
     setLookAndFeel(nullptr);
     doc_.removeChangeListener(this);
     synthSettings_.reset();
+    paramPages_.reset();
+    adjuster_.reset();
+    notesWindow_.reset();
     library_.reset(); // ends an audition while the synth is still there
     if (synth_ != nullptr) {
         synth_->removeChangeListener(this);
         synth_->onFlashProblem = nullptr;
         synth_->onAlert = nullptr;
+        synth_->onStatus = nullptr;
     }
 }
 
@@ -290,8 +473,11 @@ void MainView::setSynth(SynthSync* synth)
         synth_->removeChangeListener(this);
         synth_->onFlashProblem = nullptr;
         synth_->onAlert = nullptr;
+        synth_->onStatus = nullptr;
     }
     synth_ = synth;
+    if (paramPages_)
+        paramPages_->setSynth(synth_);
     if (synth_ != nullptr) {
         synth_->addChangeListener(this);
         synth_->onFlashProblem = [this](const juce::String& text) { showFlashProblem(text); };
@@ -301,6 +487,7 @@ void MainView::setSynth(SynthSync* synth)
             if (safe)
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, title, text, "OK", safe);
         };
+        synth_->onStatus = [this](const juce::String& text) { setStatus(text); };
     }
     synthStatus_.setVisible(synth_ != nullptr);
     va_.setLiveLeds(synth_);
@@ -319,6 +506,8 @@ void MainView::updateLoad()
     if (!reported && !showLoadEstimate()) {
         load_.setText("Load   VA -- cycles, -- memory   FX -- cycles, -- memory  ", juce::dontSendNotification);
         load_.setColour(juce::Label::textColourId, juce::Colour(0xffa8adb6));
+        if (loadMeters_)
+            loadMeters_->setValues(false, 0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
     const auto load = reported ? *reported : g2::patchload::compute(doc_.patch());
@@ -331,6 +520,8 @@ void MainView::updateLoad()
     load_.setColour(juce::Label::textColourId, worst > 1.0f    ? juce::Colour(0xffff5a5a)
                                                : worst > 0.85f ? juce::Colour(0xffffb347)
                                                                : juce::Colour(0xffa8adb6));
+    if (loadMeters_)
+        loadMeters_->setValues(true, load.vaCycles, load.vaMemory, load.fxCycles, load.fxMemory);
 }
 
 // "Low (9 ms)": a buffer of the emulated G2 with the latency it gives in this host now.
@@ -383,7 +574,7 @@ juce::String MainView::emulatorBufferName(int buffer) const
 
 void MainView::updateSynthStatus()
 {
-    // The Live view is the Emulated G2's: not with a G2 on USB (LiveShow.h).
+    // Live view works with both the Emulated G2 and a hardware/virtual G2 (LiveShow.h).
     liveButton_.setEnabled(liveAvailable());
     if (liveMode_ && !liveAvailable())
         setLiveMode(false);
@@ -472,7 +663,14 @@ void MainView::startForLive()
         setStatus("This build of G2fresh has no Emulated G2: the Live panel plays nothing");
         break;
     case LiveShow::OtherSynth:
-        setStatus("The Live panel plays the Emulated G2: Synth > Emulated G2 to play it");
+        if (synth_ != nullptr && synth_->kind() == SynthSync::Kind::G2) {
+            const bool hasMidiOut = midiOut_ != nullptr && midiOut_->deviceIdentifier().isNotEmpty();
+            setStatus(hasMidiOut
+                          ? juce::String("Live view synced to hardware G2 (USB front panel + MIDI output)")
+                          : juce::String("Live view synced to hardware G2 via USB: notes play via USB (select Settings > Forward MIDI to Hardware G2 for full velocity/aftertouch/wheels)"));
+        } else {
+            setStatus("Live view synced to Virtual G2");
+        }
         break;
     case LiveShow::OtherInstance:
         setStatus("Another G2fresh in this host runs an Emulated G2: Synth > Emulated G2 starts this "
@@ -484,7 +682,7 @@ void MainView::startForLive()
 void MainView::setLiveMode(bool live)
 {
     if (live && !liveAvailable()) {
-        setStatus("The Live panel and keyboard are the Emulated G2's: a G2 on USB has its own");
+        setStatus("Live view requires the Emulated G2 or a connected G2 on USB");
         live = false;
     }
     liveMode_ = live;
@@ -589,6 +787,7 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
     case kSaveFromBase: slotMenu(kSaveFromBase, "Save From"); break;
     case kSaveInitPatch1: m.addItem(item(kSaveInitPatch1, "Save InitPatch 1")); break; // SMNU File 108, 109
     case kSaveInitPatch2: m.addItem(item(kSaveInitPatch2, "Save InitPatch 2")); break;
+    case kSlotFileMenu: m.addSubMenu("Slot Actions", buildMenu("Slot Actions")); break;
     // Edit
     case kUndo: m.addItem(item(kUndo, "Undo", kCmd + "Z", doc_.canUndo())); break;
     case kRedo: m.addItem(item(kRedo, "Redo", kShift + kCmd + "Z", doc_.canRedo())); break;
@@ -605,7 +804,7 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
     case kSelectAll: m.addItem(item(kSelectAll, "Select All", kCmd + "A")); break;
     // View
     case kLiveMode:
-        m.addItem(item(kLiveMode, "Live (Emulated G2 Panel and Keyboard)", kCmd + "L", liveAvailable(), liveMode_));
+        m.addItem(item(kLiveMode, "Live (Panel and Keyboard)", kCmd + "L", liveAvailable(), liveMode_));
         break;
     case kZoomIn: m.addItem(item(kZoomIn, "Zoom In", kCmd + "+", zoom_ < kMaxZoom)); break;
     case kZoomOut: m.addItem(item(kZoomOut, "Zoom Out", kCmd + "-", zoom_ > kMinZoom)); break;
@@ -616,7 +815,7 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         static const char* const names[7] = {"Red", "Blue", "Yellow", "Orange", "Green", "Purple", "White"};
         for (int c = 0; c < 7; ++c)
             cables.addItem(item(kCablesBase + c, names[c], {}, true, doc_.patch().header.cablesVisible[static_cast<std::size_t>(c)]));
-        m.addSubMenu("Show Cables", cables);
+        m.addSubMenu("Show Cable Colors", cables);
         break;
     }
     // The original's H and S buttons and their keys (Space, Control+Space).
@@ -650,8 +849,16 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
     case kShowSettings:
         m.addItem(item(kShowSettings, "Patch Settings", kCmd + "P", true, !settings_.isCollapsed()));
         break;
-    case kPatchNotes: m.addItem(item(kPatchNotes, "Patch Notes...", kCmd + "J")); break;
+    case kPatchNotes: m.addItem(item(kPatchNotes, "Textpad (Patch Notes)...", kCmd + "J")); break;
     case kRename: m.addItem(item(kRename, doc_.isPerformance() ? "Rename Slot..." : "Rename Patch...")); break;
+    case kParameterPages:
+        m.addItem(item(kParameterPages, "Parameter Pages & Overview...", kCmd + "F", true,
+                       paramPages_ != nullptr && paramPages_->isVisible()));
+        break;
+    case kPatchAdjuster:
+        m.addItem(item(kPatchAdjuster, "Patch Adjuster...", kCmd + "3", true,
+                       adjuster_ != nullptr && adjuster_->isVisible()));
+        break;
     case kCopyVariationBase: {
         juce::PopupMenu variations;
         for (int v = 0; v < g2::kFileVariations; ++v)
@@ -675,11 +882,11 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
     // Synth: a G2 or G2X on USB, or the Emulated G2.
     case kSynthG2:
         if (synth_ != nullptr)
-            m.addItem(item(kSynthG2, "G2 or G2X (USB)", {}, kind != Kind::G2, kind == Kind::G2));
+            m.addItem(item(kSynthG2, "Connect Hardware G2 / G2X (USB)", {}, kind != Kind::G2, kind == Kind::G2));
         break;
     case kSynthEmulated:
         if (synth_ != nullptr && emulator)
-            m.addItem(item(kSynthEmulated, "Emulated G2 (your G2 OS, plays in G2fresh)", {}, kind != Kind::Emulated,
+            m.addItem(item(kSynthEmulated, "Use Emulated G2", {}, kind != Kind::Emulated,
                            kind == Kind::Emulated));
         break;
     case kSynthDisconnect:
@@ -722,16 +929,28 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
             m.addItem(item(kUnbind, live.label, {}, live.enabled, live.ticked));
         }
         break;
+    case kPerfModeToggle:
+        if (synth_ != nullptr)
+            m.addItem(item(kPerfModeToggle, "Performance Mode", {}, ready, ready && synth_->isPerformanceMode()));
+        break;
     case kSynthMemory:
         if (synth_ != nullptr)
             m.addItem(item(kSynthMemory, "Synth Memory (Banks)...", {}, true));
+        break;
+    case kSendControllerSnapshot:
+        if (synth_ != nullptr)
+            m.addItem(item(kSendControllerSnapshot, "Send Controller Snapshot", kCmd + "M", ready));
+        break;
+    case kDumpOne:
+        if (synth_ != nullptr)
+            m.addItem(item(kDumpOne, "Dump One (SysEx to MIDI OUT)", kCmd + "1", ready));
         break;
     // Its options are the Emulated G2's: not while the editor is on a G2 on USB.
     case kEmulatedMenu:
         if (synth_ != nullptr && emulator)
             m.addSubMenu("Emulated G2", buildMenu("Emulated G2"), kind != Kind::G2);
         break;
-    case kEmulatorFirmware: m.addItem(item(kEmulatorFirmware, "Choose the G2 OS...")); break;
+    case kEmulatorFirmware: m.addItem(item(kEmulatorFirmware, "Choose G2 OS...")); break;
     case kEmulatorBufferBase: {
         juce::PopupMenu buffer;
         for (int b = 0; b < 3; ++b)
@@ -740,17 +959,17 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         break;
     }
     case kEmulatorExpansion:
-        m.addItem(item(kEmulatorExpansion, "Voice Expansion Board (8 DSPs: twice the voices and the CPU)", {}, true,
+        m.addItem(item(kEmulatorExpansion, "Voice Expansion Board (8 DSPs)", {}, true,
                        emulator_->emulatorExpansion()));
         break;
     case kHostClock:
-        m.addItem(item(kHostClock, "Follow the Host's Tempo (MIDI Clock)", {}, true, emulator_->hostClock()));
+        m.addItem(item(kHostClock, "Follow Host Tempo (MIDI Clock)", {}, true, emulator_->hostClock()));
         break;
     case kMixOut34:
-        m.addItem(item(kMixOut34, "Mix Out 3/4 into Out 1/2 (when the Out 3/4 output is not used)", {}, true,
+        m.addItem(item(kMixOut34, "Mix Out 3/4 into Out 1/2", {}, true,
                        emulator_->mixOut34()));
         break;
-    // Setup
+    // Settings
     case kAudioSettings:
         if (onAudioSettings)
             m.addItem(item(kAudioSettings, "Audio/MIDI Settings..."));
@@ -775,10 +994,19 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
             for (int c = 1; c <= 16; ++c)
                 channels.addItem(item(kMidiChannelBase + c, "Channel " + juce::String(c), {}, true, midiOut_->channel() == c));
             out.addSubMenu("Channel", channels, current.isNotEmpty());
-            m.addSubMenu("Forward MIDI to a Hardware G2", out);
+            m.addSubMenu("Forward MIDI to Hardware G2", out);
         }
         break;
-    // Deliberate deviations from the original editor, off by default.
+    // Deliberate deviations & classic options.
+    case kKnobModeVertical: {
+        juce::PopupMenu km;
+        const auto mode = knobControlMode();
+        km.addItem(item(kKnobModeVertical, "Vertical (Drag Up / Down)", {}, true, mode == KnobControlMode::Vertical));
+        km.addItem(item(kKnobModeCircular, "Circular (Rotate Around Knob)", {}, true, mode == KnobControlMode::Circular));
+        km.addItem(item(kKnobModeHorizontal, "Horizontal (Drag Left / Right)", {}, true, mode == KnobControlMode::Horizontal));
+        m.addSubMenu("Knob Control", km);
+        break;
+    }
     case kWheelEditsKnobs: m.addItem(item(kWheelEditsKnobs, "Mouse Wheel Edits Knobs", {}, true, wheelEditsKnobs())); break;
     case kDoubleClickMorph: {
         juce::PopupMenu doubleClick;
@@ -789,7 +1017,7 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         m.addSubMenu("Double-Click on a Knob", doubleClick);
         break;
     }
-    // Tools (SMNU 1090, 1086-1088)
+    // Patch > Mutator & MIDI Controllers
     case kMutator: m.addItem(item(kMutator, "Patch Mutator...", kCmd + "2")); break;
     case kRandomize:
     case kMutate: {
@@ -797,12 +1025,17 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         m.addItem(item(id, (id == kRandomize ? "Randomize " : "Mutate ") + target));
         break;
     }
+    case kMidiControllersMenu: m.addSubMenu("MIDI Controllers", buildMenu("MIDI Controllers")); break;
     case kAssignMidiSelection: m.addItem(item(kAssignMidiSelection, "Assign MIDI to Selection", {}, selected)); break;
     case kDeassignMidiSelection:
         m.addItem(item(kDeassignMidiSelection, "Deassign MIDI from Selection", {}, selected));
         break;
     case kDeassignAllMidi: m.addItem(item(kDeassignAllMidi, "Deassign All MIDI")); break;
-    // Help
+    // Settings > Diagnostics (USB log)
+    case kDiagnosticsMenu:
+        if (synth_ != nullptr)
+            m.addSubMenu("Diagnostics", buildMenu("Diagnostics"));
+        break;
     case kShowUsbLog: m.addItem(item(kShowUsbLog, "Show USB Log (for bug reports)")); break;
     case kFullUsbLog:
         m.addItem(item(kFullUsbLog, "Full USB Log (includes patch data)", {}, true, SynthSync::fullUsbLog()));
@@ -824,6 +1057,17 @@ void MainView::menuItemSelected(int id, int)
         setKnobDoubleClick(id == kDoubleClickMorph   ? KnobDoubleClick::Morph
                            : id == kDoubleClickReset ? KnobDoubleClick::Reset
                                                      : KnobDoubleClick::Nothing);
+        menuItemsChanged();
+        return;
+    }
+    if (id >= kKnobModeVertical && id <= kKnobModeHorizontal) {
+        const auto mode = id == kKnobModeCircular   ? KnobControlMode::Circular
+                        : id == kKnobModeHorizontal ? KnobControlMode::Horizontal
+                                                    : KnobControlMode::Vertical;
+        setKnobControlMode(mode);
+        setStatus(mode == KnobControlMode::Circular     ? "Knob control: Circular"
+                  : mode == KnobControlMode::Horizontal ? "Knob control: Horizontal"
+                                                        : "Knob control: Vertical");
         menuItemsChanged();
         return;
     }
@@ -888,7 +1132,8 @@ void MainView::menuItemSelected(int id, int)
         startEmulator(id == kEmulatorFirmware);
         return;
     }
-    if (synth_ != nullptr && id >= kSynthG2 && id < kGetPatchBase + 4) {
+    if (synth_ != nullptr && ((id >= kSynthG2 && id < kGetPatchBase + 4)
+                              || (id >= kPerfModeToggle && id <= kDumpOne))) {
         if (id == kSynthG2)
             synth_->connectG2();
         else if (id == kSynthDisconnect)
@@ -924,13 +1169,22 @@ void MainView::menuItemSelected(int id, int)
         }
         else if (id == kSynthSettings)
             showSynthSettings();
+        else if (id == kPerfModeToggle) {
+            const bool next = !synth_->isPerformanceMode();
+            synth_->hardwareSetPerfMode(next);
+            setStatus(next ? "Switched synth to Performance Mode" : "Switched synth to Patch Mode");
+            menuItemsChanged();
+        }
+        else if (id == kSendControllerSnapshot) {
+            synth_->sendControllerSnapshot();
+            setStatus("Sent MIDI Controller Snapshot to synth MIDI OUT");
+        }
+        else if (id == kDumpOne) {
+            synth_->dumpOne();
+            setStatus("Requested SysEx Dump One on synth MIDI OUT");
+        }
         else if (id == kSynthMemory) {
-            if (!bankBrowser_)
-                bankBrowser_ = std::make_unique<BankBrowser>(*synth_, [this](std::function<void()> then) {
-                    confirmDiscard(std::move(then));
-                });
-            bankBrowser_->setVisible(true);
-            bankBrowser_->toFront(true);
+            showLibrary(PatchLibrary::Tab::SynthPatches);
         }
         else if (id >= kGetPatchBase)
             confirmDiscard([this, slot = id - kGetPatchBase] { synth_->getPatch(slot); });
@@ -1033,7 +1287,9 @@ void MainView::menuItemSelected(int id, int)
     case kRemoveBendPoints:
         doc_.perform("Remove all bend points", [](g2::Patch& p) { g2::edit::clearCableBends(p); });
         break;
-    case kPatchNotes: showPatchNotes(doc_, this); break;
+    case kPatchNotes: showNotesWindow(); break;
+    case kParameterPages: showParameterPages(); break;
+    case kPatchAdjuster: showAdjuster(); break;
     case kRandomize: randomize(false); break;
     case kMutate: randomize(true); break;
     case kMutator: showMutator(); break;
@@ -1128,6 +1384,78 @@ void MainView::showMutator()
         mutator_ = std::make_unique<MutatorWindow>(doc_);
     mutator_->setVisible(true);
     mutator_->toFront(true);
+}
+
+void MainView::showParameterPages(bool overview)
+{
+    if (paramPages_ != nullptr && paramPages_->isVisible() && paramPages_->isActiveWindow()) {
+        paramPages_->setVisible(false);
+        return;
+    }
+    if (!paramPages_) {
+        paramPages_ = std::make_unique<ParameterPagesWindow>(doc_, synth_);
+        paramPages_->onJumpToFocus = [this] {
+            if (liveMode_)
+                setLiveMode(false);
+            showFocus();
+            toFront(true);
+        };
+    }
+    paramPages_->open(overview);
+}
+
+void MainView::showAdjuster()
+{
+    if (adjuster_ != nullptr && adjuster_->isVisible() && adjuster_->isActiveWindow()) {
+        adjuster_->setVisible(false);
+        return;
+    }
+    if (!adjuster_)
+        adjuster_ = std::make_unique<PatchAdjusterWindow>(doc_);
+    adjuster_->open();
+}
+
+void MainView::showNotesWindow()
+{
+    if (notesWindow_ != nullptr && notesWindow_->isVisible() && notesWindow_->isActiveWindow()) {
+        notesWindow_->closeButtonPressed();
+        return;
+    }
+    if (!notesWindow_)
+        notesWindow_ = makePatchNotesWindow(doc_);
+    notesWindow_->setVisible(true);
+    notesWindow_->toFront(true);
+}
+
+void MainView::showVariationMenu(int varIndex, juce::Component* target)
+{
+    // Right-clicking a Variation 1..8 button copies it to another variation or Init (manual p62).
+    const auto from = static_cast<std::uint8_t>(varIndex);
+    juce::PopupMenu copy;
+    for (int v = 0; v < g2::kFileVariations; ++v)
+        copy.addItem(10 + v, v < g2::kUserVariations ? "Variation " + juce::String(v + 1) : juce::String("Init"),
+                     v != varIndex);
+    juce::PopupMenu menu;
+    menu.addSectionHeader("Variation " + juce::String(varIndex + 1));
+    menu.addSubMenu("Copy Variation " + juce::String(varIndex + 1) + " To", copy);
+    menu.addItem(1, "Recall Init into Variation " + juce::String(varIndex + 1));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target),
+                       [safe = juce::Component::SafePointer<MainView>(this), from](int r) {
+                           if (!safe || r <= 0)
+                               return;
+                           if (r == 1) {
+                               safe->doc_.perform("Recall Init",
+                                                  [from](g2::Patch& p) { g2::edit::recallVariationInit(p, from); });
+                               safe->setStatus("Recalled the Init variation into variation " + juce::String(from + 1));
+                           } else if (r >= 10 && r < 10 + g2::kFileVariations) {
+                               const auto to = static_cast<std::uint8_t>(r - 10);
+                               safe->doc_.perform("Copy variation",
+                                                  [from, to](g2::Patch& p) { g2::edit::copyVariation(p, from, to); });
+                               safe->setStatus("Copied variation " + juce::String(from + 1) + " to "
+                                               + (to < g2::kUserVariations ? "variation " + juce::String(to + 1)
+                                                                           : juce::String("the init variation")));
+                           }
+                       });
 }
 
 void MainView::pasteClipboard()
@@ -1601,6 +1929,14 @@ void MainView::updateToolbar()
             morphGroup_.changeItemText(g + 1, text);
     }
     morphGroup_.setSelectedId(doc_.focusedMorphGroup() + 1, juce::dontSendNotification);
+    if (cableBar_)
+        cableBar_->repaint();
+    clockBpm_.setVisible(perf != nullptr);
+    clockRun_.setVisible(perf != nullptr);
+    if (perf != nullptr) {
+        clockBpm_.setValue(perf->header.masterClockBpm, juce::dontSendNotification);
+        clockRun_.setToggleState(perf->header.masterClockRun != 0, juce::dontSendNotification);
+    }
     updateLoad();
     const int voices = doc_.patch().header.voiceCount;
     vaPane_.setText("VOICE AREA",
@@ -1697,15 +2033,21 @@ void MainView::resized()
         add(std::move(v), 0);
     }
     add({{&colourButton_, 28}, {nullptr, 2}, {&bucketButton_, 44}}, 16);
+    if (cableBar_)
+        add({{cableBar_.get(), CableToolbar::kWidth}}, 8);
     add({{&morphGroup_, 150}}, 8);
     add({{&randomizeButton_, 92}, {nullptr, 4}, {&mutatorButton_, 92}}, 4);
     if (doc_.isPerformance()) {
         Items s;
         for (auto* b : slots_)
             s.push_back({nullptr, 2}), s.push_back({b, 28});
-        add(std::move(s), 16);
+        s.push_back({nullptr, 8});
+        s.push_back({&clockBpm_, 94});
+        s.push_back({nullptr, 3});
+        s.push_back({&clockRun_, 42});
+        add(std::move(s), 12);
     }
-    add({{&zoomOut_, 28}, {&zoomReset_, 54}, {&zoomIn_, 28}}, 16);
+    add({{&zoomOut_, 28}, {&zoomReset_, 54}, {&zoomIn_, 28}}, 12);
 
     const auto layout = layoutToolbar(top.getWidth(), bar.getX() - top.getX(), sizes);
     for (std::size_t g = 0; g < groups.size(); ++g) {
@@ -1724,7 +2066,9 @@ void MainView::resized()
 
     {
         auto bottom = r.removeFromBottom(24);
-        load_.setBounds(bottom.removeFromRight(std::min(560, bottom.getWidth() / 2)));
+        if (loadMeters_)
+            loadMeters_->setBounds(bottom.removeFromRight(LoadMeters::kWidth));
+        load_.setBounds(bottom.removeFromRight(std::min(460, bottom.getWidth() / 2)));
         if (synth_ != nullptr)
             synthStatus_.setBounds(bottom.removeFromRight(std::min(300, bottom.getWidth() / 2)));
         status_.setBounds(bottom);
@@ -1816,6 +2160,9 @@ bool MainView::keyPressed(const juce::KeyPress& key)
         return newPatch(), true;
     if (key == juce::KeyPress('b', cmd, 0))
         return showLibrary(), true;
+    // Parameter Pages & Overview (classic Cmd+F, manual p125); Find a module is Shift+Cmd+F.
+    if (key == juce::KeyPress('f', cmd, 0))
+        return showParameterPages(), true;
     // Find a module (an addition; the original's Command+F is Parameter Pages, so Shift is added).
     if (key == juce::KeyPress('f', cmd | juce::ModifierKeys::shiftModifier, 0) && !liveMode_)
         return browser_.focusSearch(), true;
@@ -1866,7 +2213,7 @@ bool MainView::keyPressed(const juce::KeyPress& key)
                 showPerformanceSettings(doc_, this);
             return true;
         case CommandKey::Textpad:
-            showPatchNotes(doc_, this);
+            showNotesWindow();
             return true;
         case CommandKey::UploadSlot:
             if (const int slot = synth_ != nullptr ? synth_->synthFocusedSlot() : -1; slot >= 0)
@@ -1878,9 +2225,15 @@ bool MainView::keyPressed(const juce::KeyPress& key)
             break;
         }
     }
-    // ⌘2 is the original's Patch Mutator (⌘1 Dump One and ⌘3 Patch Adjuster are not in G2fresh).
+    // ⌘1 Dump One, ⌘2 Patch Mutator, ⌘3 Patch Adjuster, ⌘M Controller Snapshot (manual pp. 113-125).
+    if (key == juce::KeyPress('1', cmd, 0) && synth_ != nullptr && synth_->ready())
+        return synth_->dumpOne(), setStatus("Requested SysEx Dump One on synth MIDI OUT"), true;
     if (key == juce::KeyPress('2', cmd, 0))
         return showMutator(), true;
+    if (key == juce::KeyPress('3', cmd, 0))
+        return showAdjuster(), true;
+    if (key == juce::KeyPress('m', cmd, 0) && synth_ != nullptr && synth_->ready())
+        return synth_->sendControllerSnapshot(), setStatus("Sent MIDI Controller Snapshot to synth MIDI OUT"), true;
     // 1 to 8 select the variation, A to D a performance's slot (CPatchView::InitializeShortcutKeys @000fafd8).
     if (!liveMode_) {
         const auto c = key.getTextCharacter();
@@ -2045,10 +2398,10 @@ void MainView::showSynthSettings()
     });
 }
 
-void MainView::showLibrary()
+void MainView::showLibrary(PatchLibrary::Tab tab)
 {
     // The original's Patch Browser (Tools > Patch Browser, Ctrl-B: CWindowTogglerEx<CBrowser>::Toggle 0x19efbc).
-    if (library_ != nullptr && library_->isVisible() && library_->isActiveWindow()) {
+    if (library_ != nullptr && library_->isVisible() && library_->isActiveWindow() && tab == PatchLibrary::Tab::Disk) {
         library_->closeButtonPressed();
         return;
     }
@@ -2065,7 +2418,7 @@ void MainView::showLibrary()
                             safe->closeButtonPressed();
                     });
             }});
-    library_->open();
+    library_->open(tab);
 }
 
 void MainView::showFlashProblem(const juce::String& text)
@@ -2073,8 +2426,8 @@ void MainView::showFlashProblem(const juce::String& text)
     // CFlashListView::Idle 0x6e44, CDialogSaveInSynth::Idle 0x3dc80: "[WARN][Flash Problem]%s[OK]", over the window
     // the store came from.
     juce::Component* over = this;
-    if (bankBrowser_ != nullptr && bankBrowser_->isVisible())
-        over = bankBrowser_.get();
+    if (library_ != nullptr && library_->isVisible())
+        over = library_.get();
     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Flash Problem", text, "OK", over);
 }
 

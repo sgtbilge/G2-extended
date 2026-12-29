@@ -125,6 +125,8 @@ public:
     // "G2 V1.50" when connected, else the status text.
     std::string statusLine() const;
     const SynthState& state() const { return state_; }
+    // Monotonically incremented whenever state() is modified.
+    std::uint64_t stateRevision() const { return stateRevision_; }
     // Messages dropped for a bad CRC (Clavia drops them silently).
     std::size_t droppedMessages() const { return dropped_; }
     // A request is waiting for its reply.
@@ -173,6 +175,9 @@ public:
     void selectSlot(int slot);                       // 09 (performance bubble)
     void loadFromFlash(int slot, u8 bank, u8 prog);  // slot 4 = a performance; the synth releases
     void storeToFlash(int slot, u8 bank, u8 prog);
+    void deleteFromFlash(u8 type, u8 bank, u8 prog); // 0C: type 0 patch, 1 performance
+    void deleteFlashBank(u8 type, u8 bank);          // 0E: clears bank 0..31 / 0..7
+    void dumpOne();                                  // 3D: dump active slot as SysEx on MIDI OUT
     void playNote(u8 note, bool on);                  // 56: no velocity, no channel (§12)
     // 03 CMSynthDataDump: the synth settings (MIDI channels, Local, ...), as Clavia's editor sends them from its
     // Synth Settings dialog (CSynth::TrySendingSynthDataSystemInfo 0x11e06c) and to change perfMode. The OS reads
@@ -244,13 +249,27 @@ private:
     Observer* observer_ = nullptr;
     void applied(u8 target, const Molecule& m)
     {
+        ++stateRevision_;
         if (observer_)
             observer_->applied(target, m);
+    }
+    void notifySlotReplaced(int slot)
+    {
+        ++stateRevision_;
+        if (observer_)
+            observer_->slotReplaced(slot);
+    }
+    void notifyStateReplaced()
+    {
+        ++stateRevision_;
+        if (observer_)
+            observer_->stateReplaced();
     }
 
     Status status_ = Status::NoDevice;
     bool devicePresent_ = false;
     bool synced_ = false;
+    std::uint64_t stateRevision_ = 0;
     SynthState state_;
     std::optional<std::uint64_t> versionSentAt_;
     std::uint64_t lastSend_ = 0, lastReceive_ = 0;

@@ -272,6 +272,7 @@
    "shortName": "WaveFold",
    "longName": "WaveFold",
    "fileName": "G2X_WaveFold",
+   "minFirmware": 200,
    "panelResId": 2002,
    "faceResId": 0,
    "height": 2,
@@ -361,7 +362,7 @@
     "symbol": "_kG2X_WaveFoldSize",
     "s16": [
      0,
-     38,
+     49,
      3,
      0,
      0,
@@ -369,7 +370,7 @@
      0,
      0,
      0,
-     38
+     49
     ],
     "s32": [
      253,
@@ -2179,6 +2180,7 @@
    "shortName": "LPG",
    "longName": "LPG",
    "fileName": "G2X_LPG",
+   "minFirmware": 200,
    "panelResId": 2010,
    "faceResId": 0,
    "height": 2,
@@ -2254,7 +2256,7 @@
     "symbol": "_kG2X_LPGSize",
     "s16": [
      0,
-     20,
+     25,
      2,
      0,
      0,
@@ -2262,7 +2264,7 @@
      0,
      0,
      0,
-     20
+     25
     ],
     "s32": [
      221,
@@ -2282,6 +2284,7 @@
    "shortName": "Z1Delay",
    "longName": "Z1Delay",
    "fileName": "G2X_Z1Delay",
+   "minFirmware": 200,
    "panelResId": 2011,
    "faceResId": 0,
    "height": 2,
@@ -2327,7 +2330,7 @@
     "symbol": "_kG2X_Z1DelaySize",
     "s16": [
      0,
-     4,
+     6,
      1,
      0,
      0,
@@ -2335,7 +2338,7 @@
      0,
      0,
      0,
-     4
+     6
     ],
     "s32": [
      189,
@@ -2818,6 +2821,7 @@
    "shortName": "TanhDrive",
    "longName": "TanhDrive",
    "fileName": "G2X_TanhDrive",
+   "minFirmware": 200,
    "panelResId": 2014,
    "faceResId": 0,
    "height": 2,
@@ -2886,7 +2890,7 @@
     "symbol": "_kG2X_TanhDriveSize",
     "s16": [
      0,
-     17,
+     18,
      2,
      0,
      0,
@@ -2894,7 +2898,7 @@
      0,
      0,
      0,
-     17
+     18
     ],
     "s32": [
      221,
@@ -3080,6 +3084,7 @@
    "shortName": "RectMix",
    "longName": "RectMix",
    "fileName": "G2X_RectMix",
+   "minFirmware": 200,
    "panelResId": 2016,
    "faceResId": 0,
    "height": 2,
@@ -3148,7 +3153,7 @@
     "symbol": "_kG2X_RectMixSize",
     "s16": [
      0,
-     9,
+     10,
      1,
      0,
      0,
@@ -3156,7 +3161,7 @@
      0,
      0,
      0,
-     9
+     10
     ],
     "s32": [
      221,
@@ -7000,6 +7005,7 @@
    "shortName": "BitCrush",
    "longName": "BitCrush",
    "fileName": "G2X_BitCrush",
+   "minFirmware": 200,
    "panelResId": 2037,
    "faceResId": 0,
    "height": 2,
@@ -7068,7 +7074,7 @@
     "symbol": "_kG2X_BitCrushSize",
     "s16": [
      0,
-     17,
+     18,
      4,
      0,
      0,
@@ -7076,7 +7082,7 @@
      0,
      0,
      0,
-     17
+     18
     ],
     "s32": [
      221,
@@ -7263,6 +7269,7 @@
    "shortName": "MathOps",
    "longName": "MathOps",
    "fileName": "G2X_MathOps",
+   "minFirmware": 200,
    "panelResId": 2039,
    "faceResId": 0,
    "height": 2,
@@ -7336,7 +7343,7 @@
     "symbol": "_kG2X_MathOpsSize",
     "s16": [
      0,
-     19,
+     25,
      1,
      0,
      0,
@@ -7344,7 +7351,7 @@
      0,
      0,
      0,
-     19
+     25
     ],
     "s32": [
      189,
@@ -12630,6 +12637,7 @@
    "shortName": "Turing",
    "longName": "Turing",
    "fileName": "G2X_Turing",
+   "minFirmware": 200,
    "panelResId": 2065,
    "faceResId": 0,
    "height": 2,
@@ -12705,15 +12713,15 @@
     "symbol": "_kG2X_TuringSize",
     "s16": [
      0,
-     33,
-     6,
+     106,
+     13,
      0,
      0,
      0,
      0,
      0,
      0,
-     33
+     106
     ],
     "s32": [
      221,
@@ -12943,6 +12951,7 @@
    "shortName": "Maths",
    "longName": "Maths",
    "fileName": "G2X_Maths",
+   "minFirmware": 200,
    "panelResId": 2067,
    "faceResId": 0,
    "height": 2,
@@ -13039,7 +13048,7 @@
     "symbol": "_kG2X_MathsSize",
     "s16": [
      0,
-     30,
+     32,
      4,
      0,
      0,
@@ -13047,7 +13056,7 @@
      0,
      0,
      0,
-     30
+     32
     ],
     "s32": [
      253,
@@ -13398,6 +13407,7 @@
    "shortName": "Euclidean",
    "longName": "Euclidean",
    "fileName": "G2X_Euclidean",
+   "minFirmware": 200,
    "panelResId": 2070,
    "faceResId": 0,
    "height": 2,
@@ -13494,7 +13504,7 @@
     "symbol": "_kG2X_EuclideanSize",
     "s16": [
      0,
-     21,
+     33,
      6,
      0,
      0,
@@ -13502,7 +13512,7 @@
      0,
      0,
      0,
-     21
+     33
     ],
     "s32": [
      253,
@@ -13741,6 +13751,7 @@
    "shortName": "Supersaw",
    "longName": "Supersaw",
    "fileName": "G2X_Supersaw",
+   "minFirmware": 200,
    "panelResId": 2073,
    "faceResId": 0,
    "height": 2,
@@ -13830,7 +13841,7 @@
     "symbol": "_kG2X_SupersawSize",
     "s16": [
      0,
-     43,
+     44,
      5,
      0,
      0,
@@ -13838,7 +13849,7 @@
      0,
      0,
      0,
-     43
+     44
     ],
     "s32": [
      253,
@@ -14240,6 +14251,7 @@
    "shortName": "Diode303",
    "longName": "Diode303",
    "fileName": "G2X_Diode303",
+   "minFirmware": 200,
    "panelResId": 2077,
    "faceResId": 0,
    "height": 2,
@@ -14336,7 +14348,7 @@
     "symbol": "_kG2X_Diode303Size",
     "s16": [
      0,
-     44,
+     52,
      6,
      0,
      0,
@@ -14344,7 +14356,7 @@
      0,
      0,
      0,
-     44
+     52
     ],
     "s32": [
      253,
@@ -14664,6 +14676,7 @@
    "shortName": "SubOct",
    "longName": "SubOct",
    "fileName": "G2X_SubOct",
+   "minFirmware": 200,
    "panelResId": 2080,
    "faceResId": 0,
    "height": 2,
@@ -14746,7 +14759,7 @@
     "symbol": "_kG2X_SubOctSize",
     "s16": [
      0,
-     27,
+     30,
      4,
      0,
      0,
@@ -14754,7 +14767,7 @@
      0,
      0,
      0,
-     27
+     30
     ],
     "s32": [
      221,
@@ -16624,6 +16637,7 @@
    "shortName": "CombDamp",
    "longName": "CombDamp",
    "fileName": "G2X_CombDamp",
+   "minFirmware": 200,
    "panelResId": 2093,
    "faceResId": 0,
    "height": 2,
@@ -16713,7 +16727,7 @@
     "symbol": "_kG2X_CombDampSize",
     "s16": [
      0,
-     28,
+     35,
      7,
      0,
      0,
@@ -16721,7 +16735,7 @@
      0,
      0,
      0,
-     28
+     35
     ],
     "s32": [
      253,

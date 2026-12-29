@@ -16,6 +16,7 @@
 #include "LiveLeds.h"
 #include "PatchDocument.h"
 
+#include "g2/firmware.hpp"
 #include "g2/patch_load.hpp"
 #include "g2/proto/link.hpp"
 #include "g2/proto/live.hpp"
@@ -115,6 +116,16 @@ public:
     void loadFromBank(int slot, std::uint8_t bank, std::uint8_t prog, bool open);
     // Stores a slot's patch (slot 4: the performance) on the synth.
     void storeToBank(int slot, std::uint8_t bank, std::uint8_t prog);
+    // Deletes a stored entry (type 0 patch, 1 performance) or an entire bank in flash.
+    void deleteFromBank(int type, std::uint8_t bank, std::uint8_t prog);
+    void deleteBank(int type, std::uint8_t bank);
+    // Uploads a patch/performance to a scratch slot (or perf) and stores it in flash (for Disk -> Synth / Bank Import).
+    bool storePatchToBank(const g2::Patch& patch, const std::string& name, int scratchSlot, std::uint8_t bank, std::uint8_t prog);
+    bool storePerformanceToBank(const g2::Performance& perf, const std::string& name, std::uint8_t bank, std::uint8_t prog);
+    // Synth > Send Controller Snapshot (55) and Dump One (3D) to the synth's MIDI OUT.
+    void sendControllerSnapshot();
+    void dumpOne();
+    bool isPerformanceMode() const { return ready() && link_->state().settings.perfMode; }
     // A store the synth refused, with the original's message ("Memory protect on", "Flash memory full").
     std::function<void(const juce::String&)> onFlashProblem;
 
@@ -143,11 +154,26 @@ public:
     }
     int synthFocusedSlot() const { return ready() && link_->state().slotFocus < 4 ? link_->state().slotFocus : -1; }
 
+    // ---- Hardware front-panel & USB audition controls (Live View on USB/Virtual G2) ----
+    // Each sends the change to the connected synth and mirrors it into the bound document (if any) without re-sending.
+    void hardwareSelectSlot(int slot);
+    void hardwareSelectVariation(int slot, std::uint8_t variation);
+    void hardwareSetParam(int slot, g2::Location loc, std::uint8_t module, std::uint8_t param,
+                          std::uint8_t value, std::uint8_t variation);
+    void hardwareSetPageFocus(int slot, std::uint8_t page); // slot < 0: global panel page (0x1E)
+    void hardwareSetPerfMode(bool perfMode);
+    void playNote(std::uint8_t note, bool on); // USB 0x56 CMPlayNote fallback when no DIN MIDI out is selected
+    // Called on the message thread right before link_->tick() (100 Hz while connected).
+    std::function<void()> onBeforeTick;
+
     // An alert the original shows when the synth reports an exception (7E):
     // title and text. Set by the editor window.
     std::function<void(const juce::String& title, const juce::String& text)> onAlert;
+    // Optional non-blocking status message (e.g. stock-compatibility mode notice on upload).
+    std::function<void(const juce::String& text)> onStatus;
 
 private:
+    bool checkFirmwareBeforeUpload(const g2::firmware::Requirement& req, const std::string& label);
     enum class Binding { None, Patch, Performance };
     enum class Audition { None, Slot, Performance };
     // Everything a synth plays: its performance (the four slots' patches), and whether it is in performance mode.
@@ -219,6 +245,7 @@ private:
     // The performance as the synth has it (Binding::Performance).
     g2::file::PerfHeader sentPerf_;
     std::string sentPerfName_;
+    std::vector<std::optional<g2::KnobAssign>> sentGlobalKnobs_;
     int sentFocus_ = -1;
     LedMap ledMap_; // of the document slot shown
     std::uint32_t ledGeneration_ = 0;

@@ -85,6 +85,7 @@ void BridgeLink::detach()
     clientId_ = 0;
     in_ = MessageBuffer{};
     out_.clear();
+    ++stateRevision_;
     nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.reconnectMs);
     if (was && reported_ != Status::NoDevice) {
         reported_ = Status::NoDevice;
@@ -129,6 +130,7 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
         statusLine_ = r.string();
         const bool becameSynced = synced && !synced_;
         synced_ = synced;
+        ++stateRevision_;
         if (status() != reported_) {
             reported_ = status();
             if (listener_)
@@ -140,14 +142,18 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
     }
     case MessageType::Synth:
         applySynthSnapshot(state_, m.payload);
+        ++stateRevision_;
         return;
     case MessageType::Slot:
         applySlotSnapshot(state_, m.payload);
+        ++stateRevision_;
         return;
     case MessageType::Applied: {
         const auto target = r.u8();
-        if (const auto molecule = r.molecule())
+        if (const auto molecule = r.molecule()) {
             applyMirrored(state_, target, *molecule);
+            ++stateRevision_;
+        }
         return;
     }
     case MessageType::Event:
@@ -325,6 +331,21 @@ void BridgeLink::loadFromFlash(int slot, u8 bank, u8 prog)
 void BridgeLink::storeToFlash(int slot, u8 bank, u8 prog)
 {
     op(std::move(opWriter(Op::StoreToFlash).u8(slotByte(slot)).u8(bank).u8(prog)));
+}
+
+void BridgeLink::deleteFromFlash(u8 type, u8 bank, u8 prog)
+{
+    op(std::move(opWriter(Op::DeleteFromFlash).u8(type).u8(bank).u8(prog)));
+}
+
+void BridgeLink::deleteFlashBank(u8 type, u8 bank)
+{
+    op(std::move(opWriter(Op::DeleteFlashBank).u8(type).u8(bank)));
+}
+
+void BridgeLink::dumpOne()
+{
+    op(opWriter(Op::DumpOne));
 }
 
 void BridgeLink::playNote(u8 note, bool on) { op(std::move(opWriter(Op::PlayNote).u8(note).u8(on ? 1 : 0))); }

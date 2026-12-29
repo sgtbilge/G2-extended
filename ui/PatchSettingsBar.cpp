@@ -4,6 +4,7 @@
 #include "ModulePainter.h"
 #include "Skin.h"
 #include "Theme.h"
+#include "g2/firmware.hpp"
 #include "g2/param_text.hpp"
 
 #include <cstdlib>
@@ -289,6 +290,8 @@ PatchSettingsBar::PatchSettingsBar(PatchDocument& doc) : doc_(doc)
             else
                 doc_.perform("Change " + name, edit);
         };
+        if (s != Setting::Morph)
+            c->onPopup = [this, s, param, title = group.title + " " + name] { showSettingMenu(s, param, title); };
         return add(group, std::move(c));
     };
 
@@ -426,6 +429,40 @@ void PatchSettingsBar::renameMorphGroup(int group)
     }), true);
 }
 
+void PatchSettingsBar::showSettingMenu(Setting s, std::uint8_t param, const juce::String& label)
+{
+    namespace am = assignmenus;
+    constexpr int kDefault = 10;
+    const auto& patch = doc_.patch();
+    constexpr auto loc = g2::Location::Settings;
+    const auto module = static_cast<std::uint8_t>(s);
+    const auto knob = edit::knobOf(patch, loc, module, param);
+    const auto cc = edit::midiCcOf(patch, loc, module, param);
+    const auto ccs = am::ccMenu(patch, loc, module, param, lastMidiCc ? lastMidiCc() : std::nullopt);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader(label);
+    menu.addItem(kDefault, "Default Value");
+    menu.addSubMenu("Assign Knob" + (knob ? " (" + juce::String(edit::knobName(*knob)) + ")" : juce::String()),
+                    am::knobMenu(patch, loc, module, param));
+    if (ccs.getNumItems() > 0)
+        menu.addSubMenu("MIDI Controller" + (cc ? " (CC " + juce::String(*cc) + ")" : juce::String()), ccs);
+
+    const auto variation = static_cast<std::uint8_t>(doc_.focusedVariation());
+    menu.showMenuAsync({}, [safe = juce::Component::SafePointer<PatchSettingsBar>(this), s, module, param, variation](int r) {
+        if (!safe || r <= 0)
+            return;
+        if (r == kDefault) {
+            if (const auto* def = edit::settingDef(s); def && param < def->params.size())
+                safe->doc_.perform("Default setting value", [&](g2::Patch& p) {
+                    edit::setSetting(p, s, param, variation, def->params[param].defaultValue);
+                });
+        } else if (am::isAssignItem(r)) {
+            am::apply(safe->doc_, r, loc, module, param, safe.getComponent());
+        }
+    });
+}
+
 void PatchSettingsBar::showMorphDialMenu(int group)
 {
     // CMorphControlMenu @00124a04: Clear Group and Copy To ▸ Group 1-8 (its
@@ -529,10 +566,16 @@ void PatchSettingsBar::mouseDown(const juce::MouseEvent& e)
         setCollapsed(!collapsed_);
 }
 
+void PatchSettingsBar::mouseMove(const juce::MouseEvent& e)
+{
+    if (onStatus && !fwBadgeBounds_.isEmpty() && fwBadgeBounds_.contains(e.getPosition()))
+        onStatus(fwSummary_);
+}
+
 void PatchSettingsBar::paint(juce::Graphics& g)
 {
     g.fillAll(kPanel);
-    // Header: chevron, title, and the summary when collapsed.
+    // Header: chevron, title, summary/variation, and firmware requirement badge on the right.
     auto header = getLocalBounds().removeFromTop(kHeaderHeight);
     {
         juce::Path chevron;
@@ -548,10 +591,38 @@ void PatchSettingsBar::paint(juce::Graphics& g)
     g.setFont(theme::font(true));
     const int titleWidth = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), "Patch settings") + 16;
     g.drawText("Patch settings", header.withTrimmedLeft(26).withWidth(titleWidth), juce::Justification::centredLeft);
+
+    // Firmware requirement / PolyAT pill badge on right edge of header.
+    fwBadgeBounds_ = {};
+    fwSummary_ = {};
+    int rightTrim = 4;
+    const auto fw = doc_.isPerformance() ? g2::firmware::analyze(*doc_.performance()) : g2::firmware::analyze(doc_.patch());
+    if (fw.requiresCustomFirmware() || fw.recommendsCustomFirmware()) {
+        const juce::String pillText = fw.requiresCustomFirmware()
+            ? juce::String("Requires G2X+ " + g2::firmware::formatVersion(fw.minFirmware))
+            : juce::String("G2X+ " + g2::firmware::formatVersion(fw.recFirmware)
+                           + (fw.usesRelVel ? " PolyAT + RelVel" : " PolyAT"));
+        fwSummary_ = juce::String(fw.summary());
+        const auto badgeFont = theme::font(true);
+        g.setFont(badgeFont);
+        const int pillW = juce::GlyphArrangement::getStringWidthInt(badgeFont, pillText) + 16;
+        const auto pill = header.withTrimmedRight(8).removeFromRight(pillW).withSizeKeepingCentre(pillW, 18);
+        fwBadgeBounds_ = pill;
+        rightTrim = pillW + 16;
+        const bool required = fw.requiresCustomFirmware();
+        g.setColour(required ? juce::Colour(0x38ff9f33) : juce::Colour(0x2867c7e8));
+        g.fillRoundedRectangle(pill.toFloat(), 9.0f);
+        g.setColour(required ? juce::Colour(0xffffb347) : juce::Colour(0xff67c7e8));
+        g.drawRoundedRectangle(pill.toFloat().reduced(0.5f), 9.0f, 1.0f);
+        g.setColour(required ? juce::Colour(0xffffd178) : juce::Colour(0xffa6e6f9));
+        g.drawText(pillText, pill, juce::Justification::centred, false);
+    }
+
     g.setColour(kDim);
     g.setFont(theme::font());
     g.drawText(collapsed_ ? summary() : doc_.auditioning() ? juce::String("Mutator audition") : "Variation " + juce::String(doc_.focusedVariation() + 1),
-               header.withTrimmedLeft(26 + titleWidth).reduced(4, 0), juce::Justification::centredLeft, true);
+               header.withTrimmedLeft(26 + titleWidth).withTrimmedRight(rightTrim).reduced(4, 0),
+               juce::Justification::centredLeft, true);
     if (collapsed_)
         return;
 

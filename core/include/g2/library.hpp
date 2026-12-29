@@ -28,7 +28,7 @@ namespace g2::library {
 
 // Bumped whenever describe() extracts something else, so that old caches are
 // read again from the files.
-inline constexpr std::uint32_t kIndexVersion = 1;
+inline constexpr std::uint32_t kIndexVersion = 2;
 // Larger files are not patches (the largest known performance is under 100 KB).
 inline constexpr std::uint64_t kMaxFileSize = 4u << 20;
 inline constexpr u8 kNoCategory = 0xFF; // a performance has none
@@ -53,6 +53,10 @@ struct Entry {
     bool performance = false;
     bool checksumBad = false;      // readable, but its checksum is wrong (Open asks first)
     std::uint16_t version = 0;     // the file's format version; below 23, it is converted when opened
+    std::uint16_t minFirmware = 140; // minimum synth OS version x 100 (140 = stock, 200 = G2X+ v2.00 custom modules)
+    std::uint16_t recFirmware = 140; // recommended synth OS version x 100 (200 = enhanced with per-voice PolyAT)
+    bool usesPolyAt = false;       // VA Morph Group 4 (Aft.Tch) or Device.AftTouch
+    bool usesRelVel = false;       // VA Keyboard.Release
     u8 category = kNoCategory;     // a patch's category (g2::edit::categoryName)
     u8 voices = 0;                 // requested voices: a patch's, or all slots' of a performance
     u8 monoMode = 0;               // a patch's: 0 poly, 1 mono, 2 legato
@@ -70,6 +74,8 @@ struct Entry {
 
     bool readable() const { return error.empty(); }
     bool converted() const { return readable() && version != file::kCurrentVersion; }
+    bool requiresCustomFirmware() const { return readable() && minFirmware >= 200; }
+    bool recommendsCustomFirmware() const { return readable() && !requiresCustomFirmware() && recFirmware >= 200; }
     bool usesFx() const { return fxModules != 0; }
     bool fitsUnexpanded() const { return readable() && voicesOn4 >= voices; }
     int moduleTotal() const { return vaModules + fxModules; }
@@ -178,18 +184,22 @@ struct Query {
     // folder, its notes, a slot's patch name, its category or the name of a
     // module it contains ("vocoder" finds the patches with a Vocoder).
     std::string text;
+    std::string folderPrefix;     // non-empty: folder equals or starts with folderPrefix + "/"
     TypeFilter type = TypeFilter::All;
     int category = -1;            // -1: any
     std::vector<u8> modules;      // contains every one of these module types
     bool audioIn = false;         // only those listening to the audio inputs
     bool fitsUnexpanded = false;  // only those whose voices fit 4 DSPs (estimate)
+    bool customFirmwareOnly = false; // only files requiring custom G2X+ v2.00+ modules
+    bool polyAtOnly = false;      // only files using per-voice PolyAT (VA Morph 4 or Device.AT)
+    bool relVelOnly = false;      // only files using Release Velocity (Keyboard.Release)
     bool favourites = false;
     bool recent = false;
     bool unreadable = false;      // only the files that could not be read
     bool operator==(const Query&) const = default;
 };
 
-enum class SortKey : u8 { Name, Type, Category, Voices, Modules, Load, Version, Date, Folder, Favourite, Recent };
+enum class SortKey : u8 { Name, Type, Category, Voices, Modules, Load, Firmware, Version, Date, Folder, Favourite, Recent };
 
 class Index {
 public:

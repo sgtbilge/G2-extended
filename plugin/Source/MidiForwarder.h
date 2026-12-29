@@ -30,6 +30,8 @@ public:
     void setDevice(const juce::String& identifier) override;
     int channel() const override { return channel_; }
     void setChannel(int channel) override;
+    bool sendNow(std::span<const std::uint8_t> bytes) override;
+    bool isActive() const { return active_.load(std::memory_order_relaxed); }
 
     // For the plugin state: the device's name finds it again if its
     // identifier changed (another USB port, another machine).

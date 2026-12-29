@@ -13,7 +13,10 @@
 #include "SynthSync.h"
 #include "ModuleBrowser.h"
 #include "MutatorWindow.h"
+#include "ParameterPagesWindow.h"
+#include "PatchAdjusterWindow.h"
 #include "PatchDocument.h"
+#include "PatchLibrary.h"
 #include "PatchSettingsBar.h"
 #include "SplitBar.h"
 #include "Theme.h"
@@ -126,8 +129,32 @@ private:
     juce::TextButton menuButton_{"Menu"};              // plugin
     juce::Label slotPrefix_, name_, edited_;
     juce::Label variationLabel_{{}, "Variation"};
-    juce::OwnedArray<juce::TextButton> variations_;
+    // Right-click on a Variation 1..8 button copies it to another variation or recalls Init (manual p62).
+    class VariationButton : public juce::TextButton {
+    public:
+        using juce::TextButton::TextButton;
+        std::function<void()> onPopup;
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && onPopup) {
+                onPopup();
+                return;
+            }
+            juce::TextButton::mouseDown(e);
+        }
+    };
+    juce::OwnedArray<VariationButton> variations_;
     juce::TextButton varInit_{"Init"};
+    void showVariationMenu(int varIndex, juce::Component* target);
+    // Compact classic cable-visibility strip on the toolbar: 7 colored dots + H (Hide) + S (Shake) (manual p62).
+    class CableToolbar;
+    std::unique_ptr<CableToolbar> cableBar_;
+    // Compact 4-bar visual load meter (VA Cyc, VA Mem, FX Cyc, FX Mem) beside the load text in the status bar.
+    class LoadMeters;
+    std::unique_ptr<LoadMeters> loadMeters_;
+    // Performance Master Clock controls on the toolbar (manual p59).
+    juce::Slider clockBpm_;
+    juce::TextButton clockRun_{"Run"};
     // The red line on top of a slot button the keyboard plays (manual p58).
     struct KeyboardMark : juce::Component {
         KeyboardMark() { setInterceptsMouseClicks(false, false); }
@@ -144,13 +171,18 @@ private:
     std::uint8_t moduleColour_ = 0;
     void chooseModuleColour();
     std::unique_ptr<MutatorWindow> mutator_;
+    std::unique_ptr<ParameterPagesWindow> paramPages_;
+    std::unique_ptr<PatchAdjusterWindow> adjuster_;
+    std::unique_ptr<juce::DocumentWindow> notesWindow_;
     MidiOutputTarget* midiOut_ = nullptr;
     SynthSync* synth_ = nullptr;
     EmulatorHost* emulator_ = nullptr;
-    std::unique_ptr<class BankBrowser> bankBrowser_;
-    std::unique_ptr<class PatchLibrary> library_;
-    // File > Patch Library... (shows or hides it, as the original's Patch Browser key).
-    void showLibrary();
+    std::unique_ptr<PatchLibrary> library_;
+    // File > Patch Library... (Cmd/Ctrl-B) and Synth > Synth Memory (Banks)... open the unified Patch Browser.
+    void showLibrary(PatchLibrary::Tab tab = PatchLibrary::Tab::Disk);
+    void showParameterPages(bool overview = false);
+    void showAdjuster();
+    void showNotesWindow();
     std::unique_ptr<juce::Component> synthSettings_;
     void showSynthSettings();
     // A store the synth refused: the original's alert ("Flash Problem").

@@ -777,6 +777,7 @@ public:
         const bool active = held || sustained;
         const float vel = (ks.held || ks.sustained) ? ks.velocity : (isDown ? 0.8f : 0.0f);
         const float pressure = active ? midi_.effectivePressure(midiNoteNumber) : 0.0f;
+        const bool isPoly = active && midi_.isPolyPressureOn(midiNoteNumber);
 
         auto key = area.reduced(0.6f, 0.0f);
         const auto topC = held ? juce::Colour(0xffefeae2) : juce::Colour(0xfffaf8f3);
@@ -789,7 +790,10 @@ public:
                                                juce::Colours::transparentBlack, key.getTopLeft().translated(0, 11.0f), false));
         g.fillRect(key.withHeight(11.0f));
 
-        // EigenGoom-style warm amber velocity & pressure fill: lower third = velocity, pressure grows fill up the key
+        const bool isCKey = (midiNoteNumber % 12 == 0);
+        const float labelH = std::clamp(key.getWidth() * 0.42f, 7.0f, 10.0f);
+
+        // Warm amber velocity fill + dedicated unoccluded front-face PolyAT / Channel-AT pressure meter
         if (active) {
             const auto fill = computeKeyFill(false, held, sustained, vel, pressure);
             const float fillH = (std::max)(4.0f, key.getHeight() * fill.heightFraction);
@@ -797,15 +801,45 @@ public:
             g.setGradientFill(juce::ColourGradient(toJuce(fill.top), fillRect.getTopLeft(),
                                                    toJuce(fill.bottom), fillRect.getBottomLeft(), false));
             g.fillRoundedRectangle(fillRect, 2.5f);
-            if (pressure > 0.02f) {
-                g.setColour(juce::Colour(0xfffff2c2).withAlpha(0.45f + 0.50f * pressure));
-                g.drawLine(fillRect.getX() + 1.0f, fillRect.getY() + 0.7f,
-                           fillRect.getRight() - 1.0f, fillRect.getY() + 0.7f, 1.4f);
+
+            const auto ps = computeKeyPressure(false, held, sustained, pressure, isPoly);
+            if (ps.visible) {
+                // Full-key pressure tint + luminous border halo so held keys glow vividly under finger pressure
+                const float stemH = key.getHeight() * ps.fillFraction;
+                const juce::Rectangle<float> stemRect(key.getX(), key.getBottom() - stemH, key.getWidth(), stemH);
+                g.setColour(toJuce(ps.rimGlow).withAlpha(ps.rimGlow.a * 0.36f));
+                g.fillRoundedRectangle(stemRect, 2.2f);
+                g.setColour(toJuce(ps.rimGlow));
+                g.drawRoundedRectangle(key.reduced(0.8f, 1.0f), 2.5f, 1.6f);
+
+                // Dedicated 0..100% pressure bar in the unoccluded lower 38% white-key front (below the black keys!)
+                const float frontTop = key.getY() + key.getHeight() * 0.635f;
+                const float frontBot = key.getBottom() - (isCKey ? (labelH + 5.5f) : 4.5f);
+                const float troughH = frontBot - frontTop;
+                const float padX = std::clamp(key.getWidth() * 0.14f, 2.0f, 4.0f);
+                if (troughH >= 8.0f && key.getWidth() > 2.0f * padX + 3.0f) {
+                    const juce::Rectangle<float> trough(key.getX() + padX, frontTop, key.getWidth() - 2.0f * padX, troughH);
+                    g.setColour(juce::Colour(0xc810161e));
+                    g.fillRoundedRectangle(trough, 2.5f);
+                    g.setColour(juce::Colours::white.withAlpha(0.22f));
+                    g.drawRoundedRectangle(trough.reduced(0.4f), 2.5f, 0.8f);
+
+                    const auto inner = trough.reduced(1.2f, 1.2f);
+                    const float barH = (std::max)(2.5f, inner.getHeight() * ps.fillFraction);
+                    const juce::Rectangle<float> barRect(inner.getX(), inner.getBottom() - barH, inner.getWidth(), barH);
+                    g.setGradientFill(juce::ColourGradient(toJuce(ps.barTop), barRect.getTopLeft(),
+                                                           toJuce(ps.barBottom), barRect.getBottomLeft(), false));
+                    g.fillRoundedRectangle(barRect, 1.8f);
+                    // White-hot meniscus cap at the exact live pressure level
+                    g.setColour(toJuce(ps.crest));
+                    g.fillRect(barRect.getX(), barRect.getY(), barRect.getWidth(), (std::min)(2.0f, barH));
+                }
             }
             if (sustained) {
                 const float dot = (std::min)(5.0f, key.getWidth() * 0.28f);
-                g.setColour(kMint.withAlpha(0.92f));
-                g.fillEllipse(juce::Rectangle<float>(dot, dot).withCentre({key.getCentreX(), key.getBottom() - 21.0f}));
+                const float dotY = key.getY() + key.getHeight() * 0.56f;
+                g.setColour(kMint.withAlpha(0.95f));
+                g.fillEllipse(juce::Rectangle<float>(dot, dot).withCentre({key.getCentreX(), dotY}));
             }
         } else if (isOver) {
             g.setColour(kBody.withAlpha(0.06f));
@@ -819,9 +853,8 @@ public:
         g.fillRect(key.withTop(key.getBottom() - 2.5f));
 
         // Subtle octave C labels (C1-C6) at bottom of white C keys
-        if (midiNoteNumber % 12 == 0) {
-            const float labelH = std::clamp(key.getWidth() * 0.42f, 7.0f, 10.0f);
-            g.setColour(kText.withAlpha(active ? 0.85f : 0.55f));
+        if (isCKey) {
+            g.setColour(kText.withAlpha(active ? 0.90f : 0.55f));
             g.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), labelH, juce::Font::bold));
             g.drawText("C" + juce::String(midiNoteNumber / 12 - 1),
                        juce::Rectangle<float>(key.getX(), key.getBottom() - labelH - 3.5f, key.getWidth(), labelH + 1.0f),
@@ -840,12 +873,14 @@ public:
         const bool active = held || sustained;
         const float vel = (ks.held || ks.sustained) ? ks.velocity : (isDown ? 0.8f : 0.0f);
         const float pressure = active ? midi_.effectivePressure(midiNoteNumber) : 0.0f;
+        const bool isPoly = active && midi_.isPolyPressureOn(midiNoteNumber);
 
         g.setColour(juce::Colours::black.withAlpha(0.42f));
         g.fillRoundedRectangle(area.translated(1.5f, 2.5f), 2.5f);
         g.setGradientFill(juce::ColourGradient(held ? juce::Colour(0xff232428) : juce::Colour(0xff2a2b30), area.getTopLeft(),
                                                juce::Colour(0xff0b0c0e), area.getBottomLeft(), false));
         g.fillRoundedRectangle(area, 2.5f);
+        const auto ps = active ? computeKeyPressure(true, held, sustained, pressure, isPoly) : KeyPressureStyle{};
         if (!active) {
             // Glossy Fatar black-key top facet
             const auto facet = area.reduced(area.getWidth() * 0.16f, 0.0f)
@@ -861,19 +896,28 @@ public:
             g.setGradientFill(juce::ColourGradient(toJuce(fill.top), fillRect.getTopLeft(),
                                                    toJuce(fill.bottom), fillRect.getBottomLeft(), false));
             g.fillRoundedRectangle(fillRect, 2.2f);
-            if (pressure > 0.02f) {
-                g.setColour(juce::Colour(0xffffdf90).withAlpha(0.55f + 0.45f * pressure));
-                g.drawLine(fillRect.getX() + 1.0f, fillRect.getY() + 0.7f,
-                           fillRect.getRight() - 1.0f, fillRect.getY() + 0.7f, 1.4f);
+            if (ps.visible) {
+                // Full-height unoccluded LED pressure meter inset inside the black key face
+                const auto trough = area.reduced(std::clamp(area.getWidth() * 0.16f, 1.8f, 3.0f), 3.5f);
+                g.setColour(juce::Colour(0xd4080c12));
+                g.fillRoundedRectangle(trough, 2.0f);
+                const auto inner = trough.reduced(1.0f, 1.0f);
+                const float barH = (std::max)(2.5f, inner.getHeight() * ps.fillFraction);
+                const juce::Rectangle<float> barRect(inner.getX(), inner.getBottom() - barH, inner.getWidth(), barH);
+                g.setGradientFill(juce::ColourGradient(toJuce(ps.barTop), barRect.getTopLeft(),
+                                                       toJuce(ps.barBottom), barRect.getBottomLeft(), false));
+                g.fillRoundedRectangle(barRect, 1.5f);
+                g.setColour(toJuce(ps.crest));
+                g.fillRect(barRect.getX(), barRect.getY(), barRect.getWidth(), (std::min)(2.0f, barH));
             }
             if (sustained) {
                 const float dot = (std::min)(4.5f, area.getWidth() * 0.34f);
-                g.setColour(kMint.withAlpha(0.92f));
-                g.fillEllipse(juce::Rectangle<float>(dot, dot).withCentre({area.getCentreX(), area.getBottom() - 6.0f}));
+                g.setColour(kMint.withAlpha(0.95f));
+                g.fillEllipse(juce::Rectangle<float>(dot, dot).withCentre({area.getCentreX(), area.getY() + 6.0f}));
             }
         }
-        g.setColour(juce::Colours::white.withAlpha(active ? 0.45f : 0.14f));
-        g.drawRoundedRectangle(area.reduced(0.4f), 2.5f, 0.8f);
+        g.setColour(ps.visible ? toJuce(ps.rimGlow) : juce::Colours::white.withAlpha(active ? 0.45f : 0.14f));
+        g.drawRoundedRectangle(area.reduced(0.4f), 2.5f, ps.visible ? 1.4f : 0.8f);
     }
 
 private:
@@ -980,24 +1024,28 @@ void LiveView::paint(juce::Graphics& g)
             juce::String text;
             juce::Colour textColour;
             juce::Colour glyphColour;
-            float glyphW = 0.0f; // >0: dot (<=5.5) or pressure capsule bar (>5.5)
+            float glyphW = 0.0f; // >0: dot or fixed-width track bar
             bool isBar = false;
+            float barFraction = 0.0f;
         };
+        const juce::Colour kPolyCyan(0xff38e8ff);
+        const juce::Colour kChanCoral(0xffff7838);
         std::vector<HudItem> items;
         if (anyKeys || peakAT > 0.01f) {
             items.push_back({
                 "VEL " + juce::String(static_cast<int>(std::lround(peakVel * 127.0f))),
                 kAmber.withAlpha(0.60f + 0.40f * peakVel),
                 kAmber.withAlpha(0.35f + 0.65f * peakVel),
-                5.0f, false
+                5.0f, false, 0.0f
             });
         }
         if (peakAT > 0.01f) {
+            const auto atCol = polyAT ? kPolyCyan : kChanCoral;
             items.push_back({
                 juce::String(polyAT ? "PAT " : "AT ") + juce::String(static_cast<int>(std::lround(peakAT * 100.0f))) + "%",
-                juce::Colour(0xfff0f2f5),
-                kAmber,
-                5.0f + peakAT * 10.0f, true
+                atCol,
+                atCol,
+                22.0f, true, peakAT
             });
         }
         if (showRel) {
@@ -1006,22 +1054,22 @@ void LiveView::paint(juce::Graphics& g)
                 "REL " + juce::String(static_cast<int>(std::lround(midi_.lastReleaseVelocity * 127.0f))),
                 kRose.withAlpha(0.35f + 0.65f * a),
                 kRose.withAlpha(0.35f + 0.65f * a),
-                4.5f, false
+                4.5f, false, 0.0f
             });
         }
         if (showSus)
-            items.push_back({"SUS", kMint, kMint, 4.5f, false});
+            items.push_back({"SUS", kMint, kMint, 4.5f, false, 0.0f});
         if (showPb) {
             const int pct = static_cast<int>(std::lround(midi_.pitchBend * 100.0f));
             items.push_back({
                 "PB " + juce::String(pct > 0 ? "+" : "") + juce::String(pct) + "%",
-                juce::Colour(0xffe4e6eb), kAmber.withAlpha(0.85f), 0.0f, false
+                juce::Colour(0xffe4e6eb), kAmber.withAlpha(0.85f), 0.0f, false, 0.0f
             });
         }
         if (showMw) {
             items.push_back({
                 "MW " + juce::String(static_cast<int>(std::lround(midi_.modWheel * 100.0f))) + "%",
-                juce::Colour(0xffe4e6eb), kGreen.withAlpha(0.85f), 0.0f, false
+                juce::Colour(0xffe4e6eb), kGreen.withAlpha(0.85f), 0.0f, false, 0.0f
             });
         }
 
@@ -1042,7 +1090,10 @@ void LiveView::paint(juce::Graphics& g)
 
         g.setColour(juce::Colour(0xd40b0c10));
         g.fillRoundedRectangle(pill, pillH * 0.5f);
-        g.setColour(kAmber.withAlpha(0.45f + 0.45f * (std::max)(peakVel, peakAT)));
+        const auto pillBorder = (peakAT > 0.01f && polyAT)
+            ? kPolyCyan.withAlpha(0.55f + 0.45f * peakAT)
+            : kAmber.withAlpha(0.45f + 0.45f * (std::max)(peakVel, peakAT));
+        g.setColour(pillBorder);
         g.drawRoundedRectangle(pill.reduced(0.5f), pillH * 0.5f, 1.0f);
 
         g.saveState();
@@ -1053,11 +1104,17 @@ void LiveView::paint(juce::Graphics& g)
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto& it = items[i];
             if (it.glyphW > 0.0f) {
-                g.setColour(it.glyphColour);
-                if (it.isBar)
-                    g.fillRoundedRectangle(x, cy - 2.5f, it.glyphW, 5.0f, 2.5f);
-                else
+                if (it.isBar) {
+                    const juce::Rectangle<float> track(x, cy - 3.0f, it.glyphW, 6.0f);
+                    g.setColour(juce::Colour(0x90222a34));
+                    g.fillRoundedRectangle(track, 3.0f);
+                    g.setColour(it.glyphColour);
+                    const float fw = (std::max)(3.0f, track.getWidth() * std::clamp(it.barFraction, 0.0f, 1.0f));
+                    g.fillRoundedRectangle(track.withWidth(fw), 3.0f);
+                } else {
+                    g.setColour(it.glyphColour);
                     g.fillEllipse(juce::Rectangle<float>(it.glyphW, it.glyphW).withCentre({x + it.glyphW * 0.5f, cy}));
+                }
                 x += it.glyphW + glyphGap;
             }
             g.setColour(it.textColour);
@@ -1120,7 +1177,7 @@ void LiveView::timerCallback()
 
 void LiveView::midi(std::initializer_list<std::uint8_t> bytes)
 {
-    if (host_ != nullptr && host_->emulatorRunning()) {
+    if (host_ != nullptr) {
         const std::vector<std::uint8_t> v(bytes);
         host_->emulatorMidi(v);
     }

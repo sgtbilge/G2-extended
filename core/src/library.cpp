@@ -2,6 +2,7 @@
 
 #include "g2/convert.hpp"
 #include "g2/edit.hpp"
+#include "g2/firmware.hpp"
 #include "g2/patch_load.hpp"
 
 #include <algorithm>
@@ -222,8 +223,11 @@ void writeEntry(Writer& w, const Entry& e)
     w.u64(e.size);
     w.u64(static_cast<std::uint64_t>(e.mtime));
     w.str(e.error);
-    w.u8v(static_cast<std::uint8_t>((e.performance ? 1 : 0) | (e.checksumBad ? 2 : 0) | (e.audioIn ? 4 : 0)));
+    w.u8v(static_cast<std::uint8_t>((e.performance ? 1 : 0) | (e.checksumBad ? 2 : 0) | (e.audioIn ? 4 : 0)
+                                    | (e.usesPolyAt ? 8 : 0) | (e.usesRelVel ? 16 : 0)));
     w.u16(e.version);
+    w.u16(e.minFirmware);
+    w.u16(e.recFirmware);
     w.u8v(e.category);
     w.u8v(e.voices);
     w.u8v(e.monoMode);
@@ -253,7 +257,11 @@ Entry readEntry(Reader& r)
     e.performance = (flags & 1) != 0;
     e.checksumBad = (flags & 2) != 0;
     e.audioIn = (flags & 4) != 0;
+    e.usesPolyAt = (flags & 8) != 0;
+    e.usesRelVel = (flags & 16) != 0;
     e.version = r.u16();
+    e.minFirmware = r.u16();
+    e.recFirmware = r.u16();
     e.category = r.u8v();
     e.voices = r.u8v();
     e.monoMode = r.u8v();
@@ -387,6 +395,11 @@ Entry describe(std::span<const u8> bytes)
         std::vector<SlotDemand> demand;
         if (e.performance) {
             const Performance perf = Performance::fromFile(f);
+            const auto fw = firmware::analyze(perf);
+            e.minFirmware = fw.minFirmware;
+            e.recFirmware = fw.recFirmware;
+            e.usesPolyAt = fw.usesPolyAt;
+            e.usesRelVel = fw.usesRelVel;
             for (std::size_t s = 0; s < perf.slots.size(); ++s) {
                 const auto facts = addPatch(e, perf.slots[s], counts);
                 e.slotNames[s] = latin1ToUtf8(perf.header.slots[s].patchName);
@@ -396,6 +409,11 @@ Entry describe(std::span<const u8> bytes)
             }
         } else {
             const Patch patch = Patch::fromFile(f);
+            const auto fw = firmware::analyze(patch);
+            e.minFirmware = fw.minFirmware;
+            e.recFirmware = fw.recFirmware;
+            e.usesPolyAt = fw.usesPolyAt;
+            e.usesRelVel = fw.usesRelVel;
             e.category = patch.header.category;
             e.monoMode = patch.header.monoMode;
             const auto facts = addPatch(e, patch, counts);
@@ -750,6 +768,19 @@ std::string searchText(const Entry& e)
         }
         t += '\n';
         t += e.notes;
+        if (e.requiresCustomFirmware()) {
+            t += '\n';
+            t += firmware::formatVersion(e.minFirmware);
+            t += " g2x+";
+        } else if (e.recommendsCustomFirmware()) {
+            t += '\n';
+            t += firmware::formatVersion(e.recFirmware);
+            t += " g2x+";
+        }
+        if (e.usesPolyAt)
+            t += "\npolyat";
+        if (e.usesRelVel)
+            t += "\nrelvel";
     } else {
         t += '\n';
         t += e.error;
@@ -895,6 +926,12 @@ std::vector<std::size_t> Index::search(const Query& query, const Marks& marks, S
         const Entry& e = entries_[i];
         if (e.readable() == query.unreadable)
             continue;
+        if (!query.folderPrefix.empty()) {
+            const auto& f = e.folder;
+            const auto& p = query.folderPrefix;
+            if (f != p && !(f.size() > p.size() && f.compare(0, p.size(), p) == 0 && f[p.size()] == '/'))
+                continue;
+        }
         if (query.type != TypeFilter::All && (query.type == TypeFilter::Performances) != e.performance)
             continue;
         if (query.category >= 0 && (e.performance || e.category != query.category))
@@ -902,6 +939,12 @@ std::vector<std::size_t> Index::search(const Query& query, const Marks& marks, S
         if (query.audioIn && !e.audioIn)
             continue;
         if (query.fitsUnexpanded && !e.fitsUnexpanded())
+            continue;
+        if (query.customFirmwareOnly && !e.requiresCustomFirmware())
+            continue;
+        if (query.polyAtOnly && !e.usesPolyAt)
+            continue;
+        if (query.relVelOnly && !e.usesRelVel)
             continue;
         if (query.favourites && !marks.favourite(e.path))
             continue;
@@ -939,6 +982,11 @@ std::vector<std::size_t> Index::search(const Query& query, const Marks& marks, S
         case SortKey::Voices: return cmp(x.voices, y.voices);
         case SortKey::Modules: return cmp(x.moduleTotal(), y.moduleTotal());
         case SortKey::Load: return cmp(x.voiceLoad(), y.voiceLoad());
+        case SortKey::Firmware: {
+            const auto tx = std::tuple(x.minFirmware, x.recFirmware, x.usesRelVel ? 1 : 0);
+            const auto ty = std::tuple(y.minFirmware, y.recFirmware, y.usesRelVel ? 1 : 0);
+            return cmp(tx, ty);
+        }
         case SortKey::Version: return cmp(x.version, y.version);
         case SortKey::Date: return cmp(x.mtime, y.mtime);
         case SortKey::Folder: return compareNatural(x.folder, y.folder);

@@ -11,6 +11,9 @@
 #include "g2/graphs.hpp"
 #include "g2/param_text.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace g2ui {
 namespace {
 
@@ -164,6 +167,202 @@ void drawGraphText(juce::Graphics& g, const g2::graphs::Drawing& d, juce::Point<
         }
 }
 
+// Standard 32 DX7 / Nord G2 DXRouter FM algorithms (manual pp. 185-186):
+// operator 1..6 positions (col 0..5, row 0 = bottom carrier row .. 3 = top), modulation edges (from -> to),
+// carrier bitmask (bit (op-1)), and feedback loop (fbFrom -> fbTo; self-loop except Alg 4 [4->6] and Alg 6 [5->6]).
+struct DxAlgo {
+    struct Pos { int col, row; }; // indexed 0..5 for Op 1..6
+    struct Edge { std::uint8_t from, to; }; // 1-based op numbers
+    Pos pos[6];
+    std::uint8_t carriers;
+    std::uint8_t fbFrom, fbTo;
+    Edge edges[6];
+    std::uint8_t edgeCount;
+};
+
+const DxAlgo& dxAlgorithm(int algIndex)
+{
+    static constexpr DxAlgo kAlgs[32] = {
+        // 1: 2->1, 6(fb)->5->4->3
+        {{{0,0},{0,1},{1,0},{1,1},{1,2},{1,3}}, 0b000101, 6, 6, {{2,1},{4,3},{5,4},{6,5}}, 4},
+        // 2: 2(fb)->1, 6->5->4->3
+        {{{0,0},{0,1},{1,0},{1,1},{1,2},{1,3}}, 0b000101, 2, 2, {{2,1},{4,3},{5,4},{6,5}}, 4},
+        // 3: 3->2->1, 6(fb)->5->4
+        {{{0,0},{0,1},{0,2},{1,0},{1,1},{1,2}}, 0b001001, 6, 6, {{2,1},{3,2},{5,4},{6,5}}, 4},
+        // 4: 3->2->1, 6->5->4 (fb 4->6)
+        {{{0,0},{0,1},{0,2},{1,0},{1,1},{1,2}}, 0b001001, 4, 6, {{2,1},{3,2},{5,4},{6,5}}, 4},
+        // 5: 2->1, 4->3, 6(fb)->5
+        {{{0,0},{0,1},{1,0},{1,1},{2,0},{2,1}}, 0b010101, 6, 6, {{2,1},{4,3},{6,5}}, 3},
+        // 6: 2->1, 4->3, 6->5 (fb 5->6)
+        {{{0,0},{0,1},{1,0},{1,1},{2,0},{2,1}}, 0b010101, 5, 6, {{2,1},{4,3},{6,5}}, 3},
+        // 7: 2->1, (4 + 6(fb)->5)->3
+        {{{0,0},{0,1},{1,0},{1,1},{2,1},{2,2}}, 0b000101, 6, 6, {{2,1},{4,3},{5,3},{6,5}}, 4},
+        // 8: 2->1, (4(fb) + 6->5)->3
+        {{{0,0},{0,1},{1,0},{1,1},{2,1},{2,2}}, 0b000101, 4, 4, {{2,1},{4,3},{5,3},{6,5}}, 4},
+        // 9: 2(fb)->1, (4 + 6->5)->3
+        {{{0,0},{0,1},{1,0},{1,1},{2,1},{2,2}}, 0b000101, 2, 2, {{2,1},{4,3},{5,3},{6,5}}, 4},
+        // 10: 3(fb)->2->1, (5 + 6)->4
+        {{{0,0},{0,1},{0,2},{1,0},{1,1},{2,1}}, 0b001001, 3, 3, {{2,1},{3,2},{5,4},{6,4}}, 4},
+        // 11: 3->2->1, (5 + 6(fb))->4
+        {{{0,0},{0,1},{0,2},{1,0},{1,1},{2,1}}, 0b001001, 6, 6, {{2,1},{3,2},{5,4},{6,4}}, 4},
+        // 12: 2(fb)->1, (4 + 5 + 6)->3
+        {{{0,0},{0,1},{2,0},{1,1},{2,1},{3,1}}, 0b000101, 2, 2, {{2,1},{4,3},{5,3},{6,3}}, 4},
+        // 13: 2->1, (4 + 5 + 6(fb))->3
+        {{{0,0},{0,1},{2,0},{1,1},{2,1},{3,1}}, 0b000101, 6, 6, {{2,1},{4,3},{5,3},{6,3}}, 4},
+        // 14: 2->1, (5 + 6(fb))->4->3
+        {{{0,0},{0,1},{1,0},{1,1},{1,2},{2,2}}, 0b000101, 6, 6, {{2,1},{4,3},{5,4},{6,4}}, 4},
+        // 15: 2(fb)->1, (5 + 6)->4->3
+        {{{0,0},{0,1},{1,0},{1,1},{1,2},{2,2}}, 0b000101, 2, 2, {{2,1},{4,3},{5,4},{6,4}}, 4},
+        // 16: (2 + 4->3 + 6(fb)->5)->1
+        {{{1,0},{0,1},{1,1},{1,2},{2,1},{2,2}}, 0b000001, 6, 6, {{2,1},{3,1},{4,3},{5,1},{6,5}}, 5},
+        // 17: (2(fb) + 4->3 + 6->5)->1
+        {{{1,0},{0,1},{1,1},{1,2},{2,1},{2,2}}, 0b000001, 2, 2, {{2,1},{3,1},{4,3},{5,1},{6,5}}, 5},
+        // 18: (2 + 3(fb) + 6->5->4)->1 (manual p186)
+        {{{1,0},{0,1},{1,1},{2,1},{2,2},{2,3}}, 0b000001, 3, 3, {{2,1},{3,1},{4,1},{5,4},{6,5}}, 5},
+        // 19: 3->2->1, 6(fb)->(4, 5)
+        {{{0,0},{0,1},{0,2},{1,0},{2,0},{1,1}}, 0b011001, 6, 6, {{2,1},{3,2},{6,4},{6,5}}, 4},
+        // 20: 3(fb)->(1, 2), (5 + 6)->4
+        {{{0,0},{1,0},{0,1},{2,0},{2,1},{3,1}}, 0b001011, 3, 3, {{3,1},{3,2},{5,4},{6,4}}, 4},
+        // 21: 3(fb)->(1, 2), 6->(4, 5)
+        {{{0,0},{1,0},{0,1},{2,0},{3,0},{2,1}}, 0b011011, 3, 3, {{3,1},{3,2},{6,4},{6,5}}, 4},
+        // 22: 2->1, 6(fb)->(3, 4, 5)
+        {{{0,0},{0,1},{1,0},{2,0},{3,0},{2,1}}, 0b011101, 6, 6, {{2,1},{6,3},{6,4},{6,5}}, 4},
+        // 23: 1, 3->2, 6(fb)->(4, 5)
+        {{{0,0},{1,0},{1,1},{2,0},{3,0},{2,1}}, 0b011011, 6, 6, {{3,2},{6,4},{6,5}}, 3},
+        // 24: 1, 2, 6(fb)->(3, 4, 5)
+        {{{0,0},{1,0},{2,0},{3,0},{4,0},{3,1}}, 0b011111, 6, 6, {{6,3},{6,4},{6,5}}, 3},
+        // 25: 1, 2, 3, 6(fb)->(4, 5)
+        {{{0,0},{1,0},{2,0},{3,0},{4,0},{3,1}}, 0b011111, 6, 6, {{6,4},{6,5}}, 2},
+        // 26: 1, 3->2, (5 + 6(fb))->4
+        {{{0,0},{1,0},{1,1},{2,0},{2,1},{3,1}}, 0b001011, 6, 6, {{3,2},{5,4},{6,4}}, 3},
+        // 27: 1, 3(fb)->2, (5 + 6)->4
+        {{{0,0},{1,0},{1,1},{2,0},{2,1},{3,1}}, 0b001011, 3, 3, {{3,2},{5,4},{6,4}}, 3},
+        // 28: 2->1, 5(fb)->4->3, 6
+        {{{0,0},{0,1},{1,0},{1,1},{1,2},{2,0}}, 0b100101, 5, 5, {{2,1},{4,3},{5,4}}, 3},
+        // 29: 1, 2, 4->3, 6(fb)->5
+        {{{0,0},{1,0},{2,0},{2,1},{3,0},{3,1}}, 0b010111, 6, 6, {{4,3},{6,5}}, 2},
+        // 30: 1, 2, 5(fb)->4->3, 6
+        {{{0,0},{1,0},{2,0},{2,1},{2,2},{3,0}}, 0b100111, 5, 5, {{4,3},{5,4}}, 2},
+        // 31: 1, 2, 3, 4, 6(fb)->5
+        {{{0,0},{1,0},{2,0},{3,0},{4,0},{4,1}}, 0b011111, 6, 6, {{6,5}}, 1},
+        // 32: 1, 2, 3, 4, 5, 6(fb)
+        {{{0,0},{1,0},{2,0},{3,0},{4,0},{5,0}}, 0b111111, 6, 6, {}, 0},
+    };
+    return kAlgs[static_cast<std::size_t>(juce::jlimit(0, 31, algIndex))];
+}
+
+void paintDxRouterVector(juce::Graphics& g, int algIndex, juce::Rectangle<float> r, bool classicPalette)
+{
+    const auto& alg = dxAlgorithm(algIndex);
+    juce::Graphics::ScopedSaveState state(g);
+    juce::Path clip;
+    clip.addRoundedRectangle(r, classicPalette ? 0.0f : 3.0f);
+    g.setColour(classicPalette ? juce::Colour(0xff2c5f48) : juce::Colour(0xff1f262d));
+    g.fillPath(clip);
+    g.reduceClipRegion(clip);
+
+    int maxCol = 0, maxRow = 0;
+    for (int i = 0; i < 6; ++i) {
+        maxCol = std::max(maxCol, alg.pos[i].col);
+        maxRow = std::max(maxRow, alg.pos[i].row);
+    }
+    const int cols = maxCol + 1;
+    const int rows = maxRow + 1;
+    const auto inner = r.reduced(6.0f, 4.0f);
+    const float busY = inner.getBottom() - 3.0f;
+    const float areaH = std::max(24.0f, busY - inner.getY() - 5.0f);
+    const float boxW = std::min(18.0f, (inner.getWidth() - static_cast<float>(cols - 1) * 6.0f) / static_cast<float>(cols));
+    const float boxH = std::min(12.0f, (areaH - static_cast<float>(rows - 1) * 3.5f) / static_cast<float>(rows));
+    const float stepX = cols > 1 ? std::min(boxW + 10.0f, (inner.getWidth() - boxW - 4.0f) / static_cast<float>(cols - 1)) : 0.0f;
+    const float stepY = rows > 1 ? (areaH - boxH) / static_cast<float>(rows - 1) : 0.0f;
+    const float totalW = boxW + stepX * static_cast<float>(cols - 1);
+    const float startX = inner.getCentreX() - totalW * 0.5f;
+
+    juce::Rectangle<float> boxes[6];
+    for (int i = 0; i < 6; ++i) {
+        const float x = startX + static_cast<float>(alg.pos[i].col) * stepX;
+        const float y = (busY - 5.0f - boxH) - static_cast<float>(alg.pos[i].row) * stepY;
+        boxes[i] = {x, y, boxW, boxH};
+    }
+
+    const auto wireCol = classicPalette ? juce::Colour(0xff9cf09c) : juce::Colour(0xff6ee7a8);
+    const auto fbCol = juce::Colour(0xffff9632);
+
+    // Output carrier bus at bottom.
+    float minCarX = inner.getRight(), maxCarX = inner.getX();
+    g.setColour(wireCol);
+    for (int i = 0; i < 6; ++i) {
+        if ((alg.carriers & (1u << i)) != 0) {
+            const float cx = boxes[i].getCentreX();
+            minCarX = std::min(minCarX, cx);
+            maxCarX = std::max(maxCarX, cx);
+            g.drawLine(cx, boxes[i].getBottom(), cx, busY, 1.2f);
+        }
+    }
+    if (minCarX <= maxCarX) {
+        g.drawLine(minCarX, busY, maxCarX, busY, 1.3f);
+        const float mx = (minCarX + maxCarX) * 0.5f;
+        g.drawLine(mx, busY, mx, inner.getBottom(), 1.3f);
+    }
+
+    // Modulation edges (from modulator bottom -> to target top).
+    for (int e = 0; e < alg.edgeCount; ++e) {
+        const auto& from = boxes[alg.edges[e].from - 1];
+        const auto& to = boxes[alg.edges[e].to - 1];
+        const float x0 = from.getCentreX(), y0 = from.getBottom();
+        const float x1 = to.getCentreX(), y1 = to.getY();
+        if (std::abs(x0 - x1) < 1.0f) {
+            g.drawLine(x0, y0, x1, y1, 1.2f);
+        } else {
+            const float midY = (y0 + y1) * 0.5f;
+            g.drawLine(x0, y0, x0, midY, 1.2f);
+            g.drawLine(x0, midY, x1, midY, 1.2f);
+            g.drawLine(x1, midY, x1, y1, 1.2f);
+        }
+    }
+
+    // Feedback loop in orange (self-loop or multi-op loop on Alg 4/6).
+    {
+        const auto& fbSrc = boxes[alg.fbFrom - 1];
+        const auto& fbDst = boxes[alg.fbTo - 1];
+        const float loopX = std::min(inner.getRight() - 1.0f, std::max(fbSrc.getRight(), fbDst.getRight()) + 4.5f);
+        const float topY = std::max(inner.getY() + 0.5f, fbDst.getY() - 2.5f);
+        const float botY = std::min(busY - 1.5f, fbSrc.getBottom() + 2.0f);
+        g.setColour(fbCol);
+        juce::Path p;
+        p.startNewSubPath(fbSrc.getRight(), fbSrc.getCentreY());
+        p.lineTo(loopX, fbSrc.getCentreY());
+        if (alg.fbFrom == alg.fbTo) {
+            p.lineTo(loopX, topY);
+            p.lineTo(fbDst.getCentreX(), topY);
+            p.lineTo(fbDst.getCentreX(), fbDst.getY());
+        } else {
+            p.lineTo(loopX, botY);
+            p.lineTo(loopX, topY);
+            p.lineTo(fbDst.getCentreX(), topY);
+            p.lineTo(fbDst.getCentreX(), fbDst.getY());
+        }
+        g.strokePath(p, juce::PathStrokeType(1.25f));
+    }
+
+    // Operator boxes 1..6 (carriers highlighted in amber/yellow, modulators in cyan/gold).
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    for (int i = 0; i < 6; ++i) {
+        const bool carrier = (alg.carriers & (1u << i)) != 0;
+        const auto fill = classicPalette
+            ? (carrier ? juce::Colour(0xffffe642) : juce::Colour(0xffc9e44c))
+            : (carrier ? juce::Colour(0xffffc65c) : juce::Colour(0xff7fd8ff));
+        g.setColour(fill);
+        g.fillRoundedRectangle(boxes[i], 1.5f);
+        g.setColour(juce::Colour(0xff14181e));
+        g.drawText(juce::String(i + 1), boxes[i].toNearestInt(), juce::Justification::centred, false);
+    }
+    if (classicPalette) {
+        g.setColour(juce::Colour(0xff181a1f));
+        g.drawRect(r.toNearestInt(), 1);
+    }
+}
+
 } // namespace
 
 // The original's graph, pixel for pixel.
@@ -171,7 +370,17 @@ void paintClassicGraph(juce::Graphics& g, const ModuleContext& c, const PanelEle
 {
     if (!g2::graphs::isGraph(e.graphFunc) || r.isEmpty())
         return;
-    const auto d = g2::graphs::render(e.graphFunc, dependencyValues(c, e.dependencies), r.getWidth(), r.getHeight());
+    const auto vals = dependencyValues(c, e.dependencies);
+    if (e.graphFunc == 42) {
+        const int alg = vals.empty() ? 0 : juce::jlimit(0, 31, static_cast<int>(vals[0]));
+        if (const auto bmp = Skin::get().cbmp(993); bmp.isValid() && alg * 66 + 65 <= bmp.getHeight()) {
+            g.drawImage(bmp, r.getX(), r.getY(), r.getWidth(), r.getHeight(), 0, alg * 66, 137, 65);
+            return;
+        }
+        paintDxRouterVector(g, alg, r.toFloat(), true);
+        return;
+    }
+    const auto d = g2::graphs::render(e.graphFunc, vals, r.getWidth(), r.getHeight());
     const auto pixels = g2::graphs::rasterize(d);
     if (pixels.size() != static_cast<std::size_t>(d.width * d.height))
         return;
@@ -190,6 +399,11 @@ void paintModernGraph(juce::Graphics& g, const ModuleContext& c, const PanelElem
     if (!g2::graphs::isGraph(e.graphFunc) || r.isEmpty())
         return;
     const auto values = dependencyValues(c, e.dependencies);
+    if (e.graphFunc == 42) {
+        const int alg = values.empty() ? 0 : juce::jlimit(0, 31, static_cast<int>(values[0]));
+        paintDxRouterVector(g, alg, r, false);
+        return;
+    }
     const auto lines = g2::graphs::draw(e.graphFunc, values, r.getWidth(), r.getHeight());
     auto modern = [](Ink ink) {
         switch (ink) {

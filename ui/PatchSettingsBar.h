@@ -30,6 +30,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent&) override;
     // Repaints the bar and every control (after a display setting changes).
     void repaintAll();
 
@@ -61,6 +62,8 @@ private:
     void renameMorphGroup(int group);
     // The popup of a toolbar morph dial (CMorphControlMenu).
     void showMorphDialMenu(int group);
+    // Right-click popup for non-morph patch settings controls (manual p119: Knob/MIDI CC assign + Default).
+    void showSettingMenu(g2::edit::Setting s, std::uint8_t param, const juce::String& label);
     Control& add(Group& group, std::unique_ptr<Control> c);
 
     juce::String summary() const;
@@ -76,6 +79,8 @@ private:
     std::vector<Group> groups_;
     bool collapsed_ = false;
     std::pair<bool, std::optional<std::uint8_t>> shownVoices_{false, std::nullopt};
+    mutable juce::Rectangle<int> fwBadgeBounds_;
+    mutable juce::String fwSummary_;
 };
 
 } // namespace g2ui

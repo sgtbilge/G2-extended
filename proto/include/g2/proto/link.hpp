@@ -35,6 +35,8 @@ public:
     virtual std::string statusLine() const = 0;
     // The mirror of the synth: performance, slots' patches, settings, LEDs.
     virtual const SynthState& state() const = 0;
+    // Monotonically incremented whenever state() changes.
+    virtual std::uint64_t stateRevision() const { return 0; }
 
     virtual void restart() = 0;
     virtual void resync() = 0;
@@ -58,6 +60,9 @@ public:
     virtual void selectSlot(int slot) = 0;
     virtual void loadFromFlash(int slot, u8 bank, u8 prog) = 0;
     virtual void storeToFlash(int slot, u8 bank, u8 prog) = 0;
+    virtual void deleteFromFlash(u8 /*type*/, u8 /*bank*/, u8 /*prog*/) {}
+    virtual void deleteFlashBank(u8 /*type*/, u8 /*bank*/) {}
+    virtual void dumpOne() {}
     virtual void playNote(u8 note, bool on) = 0;
     // The synth settings (Client::setSynthSettings).
     virtual void setSynthSettings(const SynthSettings& settings) { (void)settings; }
@@ -84,6 +89,7 @@ public:
     bool synced() const override { return client_.synced(); }
     std::string statusLine() const override { return client_.statusLine(); }
     const SynthState& state() const override { return client_.state(); }
+    std::uint64_t stateRevision() const override { return client_.stateRevision(); }
     void restart() override { client_.restart(); }
     void resync() override { client_.resync(); }
     void resyncSlot(int slot) override { client_.resyncSlot(slot); }
@@ -119,6 +125,9 @@ public:
     void selectSlot(int slot) override { client_.selectSlot(slot); }
     void loadFromFlash(int slot, u8 bank, u8 prog) override { client_.loadFromFlash(slot, bank, prog); }
     void storeToFlash(int slot, u8 bank, u8 prog) override { client_.storeToFlash(slot, bank, prog); }
+    void deleteFromFlash(u8 type, u8 bank, u8 prog) override { client_.deleteFromFlash(type, bank, prog); }
+    void deleteFlashBank(u8 type, u8 bank) override { client_.deleteFlashBank(type, bank); }
+    void dumpOne() override { client_.dumpOne(); }
     void playNote(u8 note, bool on) override { client_.playNote(note, on); }
     void setSynthSettings(const SynthSettings& settings) override { client_.setSynthSettings(settings); }
     void edit(int slot, std::vector<Molecule> molecules) override { client_.edit(slot, std::move(molecules)); }

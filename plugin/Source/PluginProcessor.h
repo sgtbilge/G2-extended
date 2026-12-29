@@ -2,14 +2,17 @@
 
 #include "AutomationBank.h"
 #include "EmulatorHost.h"
+#include "HardwarePanel.h"
 #include "MidiForwarder.h"
 #include "PatchDocument.h"
 #include "HostClock.h"
 #include "SoundEngine.h"
 #include "SynthSync.h"
+#include "UsbNoteTracker.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -63,7 +66,16 @@ public:
     MidiForwarder& midiOutput() { return midiOut_; }
     g2ui::SynthSync& synth() { return synth_; }
 
-    // EmulatorHost: the emulated G2, which plays the patch in G2fresh.
+    // EmulatorHost: the emulated G2 (when built with G2_BUILD_EMU) and the USB hardware front panel / Live keyboard.
+    float masterLevel() const override;
+    void emulatorMidi(std::span<const std::uint8_t> bytes) override;
+    g2ui::PanelSnapshot panel() const override;
+    void panelButton(g2ui::PanelButton button, bool down) override;
+    void panelEncoder(int encoder, int steps) override;
+    void panelAnalog(g2ui::PanelAnalog control, float value) override;
+    bool panelKey(int midiNote, bool down, float velocity) override;
+    g2ui::LiveMidiSnapshot liveMidi() const override { return liveMidi_.snapshot(); }
+
 #if G2FRESH_EMULATOR
     bool emulatorAvailable() const override { return true; }
     juce::String startEmulator(const juce::File& firmware) override;
@@ -78,19 +90,11 @@ public:
     int emulatorDropouts() const override;
     bool hostClock() const override { return hostClockOn_; }
     bool mixOut34() const override { return mixOut34_; }
-    float masterLevel() const override { return masterLevel_; }
     float micLevel() const override { return micLevel_; }
     bool micInput() const override { return micInput_; }
     void setMicInput(bool on) override;
     void setMixOut34(bool on) override;
     void setHostClock(bool on) override;
-    void emulatorMidi(std::span<const std::uint8_t> bytes) override;
-    g2ui::PanelSnapshot panel() const override;
-    void panelButton(g2ui::PanelButton button, bool down) override;
-    void panelEncoder(int encoder, int steps) override;
-    void panelAnalog(g2ui::PanelAnalog control, float value) override;
-    bool panelKey(int midiNote, bool down, float velocity) override;
-    g2ui::LiveMidiSnapshot liveMidi() const override { return liveMidi_.snapshot(); }
 #endif
 
 private:
@@ -103,6 +107,11 @@ private:
     // Swaps the emulated G2's engine (nullptr: none) while the audio thread
     // does not run; the old one is destroyed here, on the message thread.
     void setEmulated(std::unique_ptr<SoundEngine> engine);
+    bool hardwarePanelActive() const;
+    void applyHardwareAction(const g2ui::HardwarePanelAction& action);
+    void releaseHardwareKeys();
+    void updateUsbNoteBridge();
+    void drainUsbMidi();
     // The emulated G2's system settings once it is up: a factory G2's on an erased memory, and what the options need.
     void applySynthSettings();
 #if G2FRESH_EMULATOR
@@ -161,6 +170,24 @@ private:
     double sampleRate_ = 0.0;
     int blockSize_ = 512;
     g2ui::SynthSync synth_{document_}; // the G2 connection outlives the editor window
+    g2ui::SynthSync::Kind lastSynthKind_ = g2ui::SynthSync::Kind::None;
+    mutable g2ui::HardwarePanel hardwarePanel_; // Live front-panel state when synced to a USB/Virtual G2
+    struct HeldHardwareKey {
+        std::int8_t note = -1;
+        std::uint8_t channel = 0;
+        bool usedUsb = false;
+    };
+    std::array<HeldHardwareKey, 128> hardwareKeys_{};
+    // Lock-free external MIDI -> USB CMPlayNote bridge (used when connected to a hardware G2 on USB without DIN MIDI out).
+    struct UsbMidiMsg {
+        std::array<std::uint8_t, 3> data{};
+        std::uint8_t size = 0;
+    };
+    static constexpr int kUsbMidiFifoSize = 512;
+    juce::AbstractFifo usbMidiFifo_{kUsbMidiFifoSize};
+    std::array<UsbMidiMsg, kUsbMidiFifoSize> usbMidiRing_{};
+    std::atomic<bool> usbNoteBridgeActive_{false};
+    g2ui::UsbNoteTracker usbNotes_;
     g2ui::LiveMidiTracker liveMidi_;   // lock-free live MIDI key/expression state for LiveView
     juce::SpinLock stateLock_;
     std::vector<std::uint8_t> stateBytes_; // the patch as a .pch2, for the host

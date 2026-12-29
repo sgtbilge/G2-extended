@@ -178,9 +178,44 @@ int SynthSync::docSlotFor(int synthSlot) const
     return -1;
 }
 
+bool SynthSync::checkFirmwareBeforeUpload(const g2::firmware::Requirement& req, const std::string& label)
+{
+    if (!ready())
+        return false;
+    if (kind_ == Kind::Virtual)
+        return true;
+    const std::uint16_t synthFw = link_->state().version.firmware;
+    if (synthFw == 0)
+        return true;
+    const std::string displayName = label.empty() ? "This patch" : ("\"" + label + "\"");
+    if (req.minFirmware > synthFw) {
+        const juce::String title = "Firmware " + juce::String(g2::firmware::formatVersion(req.minFirmware)) + " Required";
+        std::string body = displayName + " uses custom G2X+ modules";
+        if (!req.customModules.empty())
+            body += " (" + req.customModuleList() + ")";
+        body += " that require firmware " + g2::firmware::formatVersion(req.minFirmware) + ".\n\n"
+              + "Connected synth: " + link_->statusLine() + ".\n\n"
+              + "Update the synth firmware to G2X+ " + g2::firmware::formatVersion(req.minFirmware)
+              + " to load this patch.";
+        if (onAlert)
+            onAlert(title, juce::String(body));
+        else if (onStatus)
+            onStatus(title + ": " + juce::String(req.summary()));
+        return false;
+    }
+    if (req.recommendsCustomFirmware() && synthFw < req.recFirmware && onStatus) {
+        onStatus(juce::String(displayName) + " uploaded in stock compatibility mode ("
+                 + juce::String(link_->statusLine()) + "; per-voice PolyAT requires "
+                 + juce::String(g2::firmware::formatVersion(req.recFirmware)) + ")");
+    }
+    return true;
+}
+
 void SynthSync::sendPatch(int slot)
 {
     if (!ready() || doc_.isPerformance() || !juce::isPositiveAndBelow(slot, 4))
+        return;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(doc_.patch()), doc_.name().toStdString()))
         return;
     leaveAuditionFor(slot);
     unbind();
@@ -198,6 +233,8 @@ void SynthSync::sendPatch(int slot)
 void SynthSync::sendPatchAlone()
 {
     if (!ready() || doc_.isPerformance())
+        return;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(doc_.patch()), doc_.name().toStdString()))
         return;
     leaveAuditionFor(4);
     unbind();
@@ -220,6 +257,8 @@ void SynthSync::bindPerformance()
         live_[static_cast<std::size_t>(s)] = g2::proto::LiveSlot::uploaded(doc_.slotPatch(s), nameFor(s));
     sentPerf_ = doc_.performance()->header;
     sentPerfName_ = doc_.performanceName().toStdString();
+    sentGlobalKnobs_ = doc_.performance()->globalKnobs;
+    sentGlobalKnobs_.resize(g2::kKnobCount);
     sentFocus_ = doc_.slot();
     ledMap_ = g2ui::ledMap(doc_.patch());
 }
@@ -227,6 +266,8 @@ void SynthSync::bindPerformance()
 void SynthSync::sendPerformance()
 {
     if (!ready() || !doc_.isPerformance())
+        return;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(*doc_.performance()), doc_.performanceName().toStdString()))
         return;
     leaveAuditionFor(4);
     unbind();
@@ -306,6 +347,8 @@ void SynthSync::audition(const g2::Patch& patch, const std::string& name)
 {
     if (!ready())
         return;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(patch), name))
+        return;
     if (audition_ == Audition::None)
         beginAudition();
     if (audition_ != Audition::Slot) {
@@ -344,6 +387,8 @@ bool SynthSync::adoptAudition(int docSlot)
 void SynthSync::audition(const g2::Performance& perf, const std::string& name)
 {
     if (!ready())
+        return;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(perf), name))
         return;
     if (audition_ == Audition::None)
         beginAudition();
@@ -519,6 +564,29 @@ void SynthSync::pushPerformance()
         sentPerf_ = header;
         link_->edit(g2::proto::kSlotSynth, {g2::proto::SectionDump{g2::file::Section{g2::file::kPerfHeader, header, 0, {}}}});
     }
+    // Sync global knob assignments (1C / 1D in P bubbles).
+    if (sentGlobalKnobs_.size() < g2::kKnobCount)
+        sentGlobalKnobs_.resize(g2::kKnobCount);
+    for (int k = 0; k < g2::kKnobCount; ++k) {
+        const auto& want = static_cast<std::size_t>(k) < perf->globalKnobs.size()
+            ? perf->globalKnobs[static_cast<std::size_t>(k)]
+            : std::optional<g2::KnobAssign>{};
+        auto& sent = sentGlobalKnobs_[static_cast<std::size_t>(k)];
+        const bool same = (!want && !sent)
+            || (want && sent && want->location == sent->location && want->module == sent->module
+                && want->assignType == sent->assignType && want->param == sent->param && want->slot == sent->slot);
+        if (same)
+            continue;
+        sent = want;
+        if (want) {
+            link_->edit(g2::proto::kSlotSynth,
+                        {g2::proto::GlobalKnobAssign{want->assignType, want->slot, want->location, want->module,
+                                                     want->param, static_cast<std::uint16_t>(k)}});
+        } else {
+            link_->edit(g2::proto::kSlotSynth,
+                        {g2::proto::KnobDeassign{g2::proto::id::GlobalKnobDeassign, static_cast<std::uint16_t>(k)}});
+        }
+    }
     // The slot shown is the synth's focused slot (09; the original's slot
     // buttons, CPerformance::CleanDirtyData @00100e5a).
     if (doc_.slot() != sentFocus_) {
@@ -567,6 +635,8 @@ void SynthSync::timerCallback()
 {
     if (!link_)
         return;
+    if (onBeforeTick)
+        onBeforeTick();
     animateVirtualLeds();
     link_->tick();
     // A change of the voice count goes out 600 ms after the last one.
@@ -652,6 +722,65 @@ void SynthSync::storeToBank(int slot, std::uint8_t bank, std::uint8_t prog)
     link_->storeToFlash(slot, bank, prog);
 }
 
+void SynthSync::deleteFromBank(int type, std::uint8_t bank, std::uint8_t prog)
+{
+    if (!ready() || (type != 0 && type != 1))
+        return;
+    link_->deleteFromFlash(static_cast<g2::u8>(type), bank, prog);
+}
+
+void SynthSync::deleteBank(int type, std::uint8_t bank)
+{
+    if (!ready() || (type != 0 && type != 1))
+        return;
+    link_->deleteFlashBank(static_cast<g2::u8>(type), bank);
+}
+
+bool SynthSync::storePatchToBank(const g2::Patch& patch, const std::string& name, int scratchSlot,
+                                 std::uint8_t bank, std::uint8_t prog)
+{
+    if (!ready() || !juce::isPositiveAndBelow(scratchSlot, 4))
+        return false;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(patch), name))
+        return false;
+    leaveAuditionFor(scratchSlot);
+    link_->sendPatch(scratchSlot, patch, name);
+    link_->storeToFlash(scratchSlot, bank, prog);
+    return true;
+}
+
+bool SynthSync::storePerformanceToBank(const g2::Performance& perf, const std::string& name,
+                                       std::uint8_t bank, std::uint8_t prog)
+{
+    if (!ready())
+        return false;
+    if (!checkFirmwareBeforeUpload(g2::firmware::analyze(perf), name))
+        return false;
+    leaveAuditionFor(4);
+    link_->sendPerformance(perf, name, true);
+    link_->storeToFlash(4, bank, prog);
+    return true;
+}
+
+void SynthSync::sendControllerSnapshot()
+{
+    if (!ready())
+        return;
+    int slot = boundSlot();
+    if (slot < 0)
+        slot = synthFocusedSlot();
+    if (slot < 0)
+        slot = 0;
+    link_->edit(slot, {g2::proto::Request{g2::proto::id::SendCtrlSnap}});
+}
+
+void SynthSync::dumpOne()
+{
+    if (!ready())
+        return;
+    link_->dumpOne();
+}
+
 void SynthSync::flashNamesChanged(g2::u8)
 {
     sendChangeMessage();
@@ -681,6 +810,26 @@ void SynthSync::performanceChanged()
             takeSettings(sentPerf_, state.perfHeader);
             const auto synthHeader = state.perfHeader;
             doc_.editPerformance([&](g2::file::PerfHeader& h) { takeSettings(h, synthHeader); });
+        }
+        auto synthKnobs = state.globalKnobs;
+        synthKnobs.resize(g2::kKnobCount);
+        if (sentGlobalKnobs_.size() < g2::kKnobCount)
+            sentGlobalKnobs_.resize(g2::kKnobCount);
+        bool knobsDiffer = false;
+        for (std::size_t k = 0; k < g2::kKnobCount; ++k) {
+            const auto& a = synthKnobs[k];
+            const auto& b = sentGlobalKnobs_[k];
+            const bool same = (!a && !b)
+                || (a && b && a->location == b->location && a->module == b->module && a->assignType == b->assignType
+                    && a->param == b->param && a->slot == b->slot);
+            if (!same) {
+                knobsDiffer = true;
+                break;
+            }
+        }
+        if (knobsDiffer) {
+            sentGlobalKnobs_ = synthKnobs;
+            doc_.editGlobalKnobs([&](g2::Performance& p) { p.globalKnobs = synthKnobs; });
         }
         const int focus = link_->state().slotFocus;
         if (focus < 4 && focus != sentFocus_) {
@@ -810,6 +959,65 @@ void SynthSync::patchEdited(int slot, const g2::proto::Molecule& m)
     if (!g2::proto::isPatchEdit(m))
         return;
     fromSynth(slot, [&m](g2::Patch& p) { g2::proto::applyToPatch(p, m); });
+}
+
+void SynthSync::hardwareSelectSlot(int slot)
+{
+    if (!ready() || !juce::isPositiveAndBelow(slot, 4))
+        return;
+    link_->selectSlot(slot);
+    if (binding_ == Binding::Performance && doc_.isPerformance() && audition_ != Audition::Performance && doc_.slot() != slot) {
+        sentFocus_ = slot;
+        doc_.setSlot(slot);
+    }
+}
+
+void SynthSync::hardwareSelectVariation(int slot, std::uint8_t variation)
+{
+    if (!ready() || !juce::isPositiveAndBelow(slot, 4) || variation >= g2::kUserVariations)
+        return;
+    link_->selectVariation(slot, variation);
+    fromSynth(slot, [variation](g2::Patch& p) { p.header.activeVariation = variation; });
+    if (docSlotFor(slot) == doc_.slot())
+        doc_.setVariation(variation);
+}
+
+void SynthSync::hardwareSetParam(int slot, g2::Location loc, std::uint8_t module, std::uint8_t param,
+                                 std::uint8_t value, std::uint8_t variation)
+{
+    if (!ready() || !juce::isPositiveAndBelow(slot, 4))
+        return;
+    link_->setParam(slot, loc, module, param, value, variation);
+    const g2::proto::ParamChange c{static_cast<g2::u8>(loc), module, param, value, variation};
+    fromSynth(slot, [c](g2::Patch& p) { g2::proto::applyToPatch(p, c); });
+}
+
+void SynthSync::hardwareSetPageFocus(int slot, std::uint8_t page)
+{
+    if (!ready() || page >= 15)
+        return;
+    if (slot < 0)
+        link_->edit(g2::proto::kSlotSynth, {g2::proto::PageFocus{g2::proto::id::GlobalPageFocus, page}});
+    else if (juce::isPositiveAndBelow(slot, 4))
+        link_->edit(slot, {g2::proto::PageFocus{g2::proto::id::PageFocus, page}});
+}
+
+void SynthSync::hardwareSetPerfMode(bool perfMode)
+{
+    if (!ready())
+        return;
+    auto settings = link_->state().settings;
+    if (settings.perfMode == perfMode)
+        return;
+    settings.perfMode = perfMode;
+    link_->setSynthSettings(settings);
+}
+
+void SynthSync::playNote(std::uint8_t note, bool on)
+{
+    if (!ready())
+        return;
+    link_->playNote(static_cast<g2::u8>(note & 0x7F), on);
 }
 
 } // namespace g2ui

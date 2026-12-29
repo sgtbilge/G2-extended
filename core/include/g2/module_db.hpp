@@ -93,6 +93,8 @@ struct ModuleDef {
     std::uint8_t contexts = 0b111;
     // Kept by Delete Unused Modules whatever its cables (flags.keepIfUnused, the module info's +0x26): the MIDI senders.
     bool keepIfUnused = false;
+    // Minimum Nord Modular G2 firmware version x 100 (140 = stock OS v1.40+, 200 = G2X+ v2.00 custom module).
+    std::uint16_t minFirmware = 140;
 };
 
 struct CategoryDef {

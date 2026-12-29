@@ -1,6 +1,7 @@
 #include "PatchDocument.h"
 
 #include "CableLayout.h"
+#include "g2/firmware.hpp"
 
 #include <cstring>
 #include <stdexcept>
@@ -374,6 +375,15 @@ void PatchDocument::editPerformance(const std::function<void(g2::file::PerfHeade
     sendChangeMessage();
 }
 
+void PatchDocument::editGlobalKnobs(const std::function<void(g2::Performance&)>& edit)
+{
+    if (!perf_)
+        return;
+    edit(*perf_);
+    dirty_ = true;
+    sendChangeMessage();
+}
+
 void PatchDocument::loadBytes(const std::vector<std::uint8_t>& bytes, bool ignoreChecksum)
 {
     auto loaded = g2::load(bytes, {ignoreChecksum});
@@ -453,7 +463,16 @@ void PatchDocument::applyLayoutJson(const juce::String& json)
 
 std::vector<std::uint8_t> PatchDocument::saveBytes() const
 {
-    return perf_ ? g2::savePerformance(*perf_) : g2::savePatch(patch_);
+    if (perf_) {
+        g2::Performance copy = *perf_;
+        const auto req = g2::firmware::analyze(copy);
+        copy.textHeader = g2::firmware::withFirmwareInfoHeader(copy.textHeader, g2::file::FileType::Performance, req);
+        return g2::savePerformance(copy);
+    }
+    g2::Patch copy = patch_;
+    const auto req = g2::firmware::analyze(copy);
+    copy.textHeader = g2::firmware::withFirmwareInfoHeader(copy.textHeader, g2::file::FileType::Patch, req);
+    return g2::savePatch(copy);
 }
 
 } // namespace g2ui

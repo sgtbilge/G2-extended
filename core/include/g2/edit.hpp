@@ -262,7 +262,18 @@ std::optional<int> knobOf(const Patch& patch, Location loc, u8 module, u8 param)
 inline constexpr u8 kKnobToLed = 1;
 void assignKnob(Patch& patch, int knob, Location loc, u8 module, u8 param); // replaces the knob's previous target
 void clearKnob(Patch& patch, int knob);
+// Moves (or swaps, if `toKnob` is occupied) a knob assignment between two slots 0..119 (Parameter Overview drag).
+void moveKnob(Patch& patch, int fromKnob, int toKnob);
 std::string knobName(int knob); // "A1-3": page A1 (the original's "Page A1"), knob 3
+// Parameter Overview > Assign MIDI (InternalAutoAssignMIDICtrlFromKnobMap @000d6990, manual p127):
+// assigns the lowest free valid non-preassigned CC to each knob-mapped parameter that has no CC yet.
+void autoAssignMidiCcsFromKnobs(Patch& patch);
+// Performance Global Knobs (120 slots across Slots A-D, manual p49, p127).
+std::optional<int> globalKnobOf(const Performance& perf, int slot, Location loc, u8 module, u8 param);
+void assignGlobalKnob(Performance& perf, int knob, int slot, Location loc, u8 module, u8 param);
+void clearGlobalKnob(Performance& perf, int knob);
+void moveGlobalKnob(Performance& perf, int fromKnob, int toKnob);
+std::string globalTargetName(const Performance& perf, const KnobAssign& a);
 // Module Assign (the module pop-up's Assign > Page > Column or Multi Column; CKnobMap::GetAssignModuleToPageMolecules
 // @000f24d4): the module's parameters in its edit order, without those another takes along as its button, onto knob
 // page `page` (0..14: A1, A2, A3, B1...) from its first knob; at most 8 unless `multi`, which runs on into the pages

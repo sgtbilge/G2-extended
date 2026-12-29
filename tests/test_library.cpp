@@ -835,3 +835,113 @@ TEST_CASE("file dialogs start in the document's folder, else the default patch f
     CHECK(g2ui::dialogFolder("", "/Users/r/Music/G2fresh/Patches") == "/Users/r/Music/G2fresh/Patches");
     CHECK(g2ui::dialogFolder("C:\\Users\\r\\Patches\\a.pch2", "D:\\x") == "C:\\Users\\r\\Patches");
 }
+
+TEST_CASE("firmware: requirements, Info header tagging, and Patch Library column")
+{
+    using g2ui::PatchLibraryModel;
+    using Column = PatchLibraryModel::Column;
+
+    // 1. Plain stock patch
+    Patch stock = patchWith({"OscA", "FltClassic", "EnvADSR", "2-Out"});
+    const auto rStock = firmware::analyze(stock);
+    CHECK(rStock.minFirmware == firmware::kStockFirmware);
+    CHECK(rStock.recFirmware == firmware::kStockFirmware);
+    CHECK_FALSE(rStock.requiresCustomFirmware());
+    CHECK_FALSE(rStock.recommendsCustomFirmware());
+    CHECK(rStock.badge() == "Stock");
+    CHECK(firmware::buildInfoLine("Info=BUILD 320", rStock) == "Info=BUILD 320");
+
+    // 2. Custom G2X+ v2.00 module patch (WaveFold + Diode303)
+    Patch custom = patchWith({"OscA", "WaveFold", "Diode303", "2-Out"});
+    const auto rCustom = firmware::analyze(custom);
+    CHECK(rCustom.minFirmware == firmware::kG2xV200);
+    CHECK(rCustom.requiresCustomFirmware());
+    CHECK(rCustom.customModules == std::vector<std::string>{"Diode303", "WaveFold"});
+    CHECK(rCustom.badge() == "v2.00");
+    CHECK(firmware::buildInfoLine("Info=BUILD 320", rCustom) == "Info=BUILD 320; MIN_FW=2.00; FEATURES=G2X_MODS");
+    // Idempotent across repeated saves
+    CHECK(firmware::buildInfoLine("Info=BUILD 320; MIN_FW=2.00; FEATURES=G2X_MODS", rStock) == "Info=BUILD 320");
+
+    // 3. Stock-compatible PolyAT + Release Velocity enhanced patch
+    Patch expr = patchWith({"Keyboard", "OscA", "FltClassic", "ModADSR", "2-Out"});
+    const auto kbIdx = expr.va.modules[0].index;
+    const auto fltIdx = expr.va.modules[2].index;
+    const auto envIdx = expr.va.modules[3].index;
+    expr.va.cables.push_back({CableColor::Blue, kbIdx, 3, true, envIdx, 4, std::nullopt}); // Keyboard.Release -> ModADSR.RMod
+    expr.morphs[0].assigns.push_back({static_cast<u8>(Location::Va), fltIdx, 0, 3, 24}); // Morph 4 (Aft.Tch)
+    const auto rExpr = firmware::analyze(expr);
+    CHECK(rExpr.minFirmware == firmware::kStockFirmware);
+    CHECK(rExpr.recFirmware == firmware::kG2xV200);
+    CHECK_FALSE(rExpr.requiresCustomFirmware());
+    CHECK(rExpr.recommendsCustomFirmware());
+    CHECK(rExpr.usesPolyAt);
+    CHECK(rExpr.usesRelVel);
+    CHECK(rExpr.badge() == "v2.00*");
+    CHECK(firmware::buildInfoLine("Info=BUILD 192", rExpr)
+          == "Info=BUILD 192; MIN_FW=1.40; REC_FW=2.00; FEATURES=POLYAT,RELVEL");
+
+    // 4. Library indexer, cache round-trip, Firmware column, and search tokens
+    const Entry eStock = describe(savePatch(stock));
+    const Entry eCustom = describe(savePatch(custom));
+    const Entry eExpr = describe(savePatch(expr));
+    CHECK(PatchLibraryModel::cell(eStock, Column::Firmware) == "Stock");
+    CHECK(PatchLibraryModel::cell(eCustom, Column::Firmware) == "v2.00");
+    CHECK(PatchLibraryModel::cell(eExpr, Column::Firmware) == "v2.00*");
+
+    TempDir dir("fw");
+    writeBytes(dir.path / "Stock.pch2", savePatch(stock));
+    writeBytes(dir.path / "Custom.pch2", savePatch(custom));
+    writeBytes(dir.path / "Expr.pch2", savePatch(expr));
+    Cache cache;
+    Collect sink;
+    scanInto(dir.path, cache, sink);
+    const auto cachePath = dir.path / "lib.cache";
+    REQUIRE(cache.save(cachePath));
+    Cache reloaded;
+    REQUIRE(reloaded.load(cachePath));
+    const Entry* cCustom = reloaded.find(pathText(dir.path / "Custom.pch2"), eCustom.size ? eCustom.size : fs::file_size(dir.path / "Custom.pch2"),
+                                         sink.index.find(pathText(dir.path / "Custom.pch2"))->mtime);
+    REQUIRE(cCustom != nullptr);
+    CHECK(cCustom->requiresCustomFirmware());
+    const Entry* cExpr = reloaded.find(pathText(dir.path / "Expr.pch2"), fs::file_size(dir.path / "Expr.pch2"),
+                                       sink.index.find(pathText(dir.path / "Expr.pch2"))->mtime);
+    REQUIRE(cExpr != nullptr);
+    CHECK(cExpr->recommendsCustomFirmware());
+    CHECK(cExpr->usesPolyAt);
+    CHECK(cExpr->usesRelVel);
+
+    // Search by "polyat" and sort by Firmware (descending puts v2.00 first, then v2.00*, then Stock)
+    Query qPoly;
+    qPoly.text = "polyat";
+    const auto polyRows = sink.index.search(qPoly, Marks{});
+    REQUIRE(polyRows.size() == 1);
+    CHECK(sink.index.entries()[polyRows[0]].name() == "Expr");
+
+    const auto sorted = sink.index.search(Query{}, Marks{}, SortKey::Firmware, true);
+    REQUIRE(sorted.size() == 3);
+    CHECK(sink.index.entries()[sorted[0]].name() == "Custom");
+    CHECK(sink.index.entries()[sorted[1]].name() == "Expr");
+    CHECK(sink.index.entries()[sorted[2]].name() == "Stock");
+
+    // Sidebar facet filters: customFirmwareOnly, polyAtOnly, relVelOnly, folderPrefix, and clearFilters()
+    PatchLibraryModel model;
+    for (const auto& e : sink.index.entries())
+        model.index.upsert(e);
+    model.query.customFirmwareOnly = true;
+    model.refresh();
+    REQUIRE(model.rowCount() == 1);
+    CHECK(model.entry(0).name() == "Custom");
+    CHECK(model.hasActiveFilters());
+
+    model.clearFilters();
+    model.query.polyAtOnly = true;
+    model.query.relVelOnly = true;
+    model.refresh();
+    REQUIRE(model.rowCount() == 1);
+    CHECK(model.entry(0).name() == "Expr");
+
+    model.clearFilters();
+    CHECK_FALSE(model.hasActiveFilters());
+    CHECK(model.rowCount() == 3);
+    CHECK_FALSE(model.folderFacets().empty());
+}

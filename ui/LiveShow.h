@@ -29,11 +29,11 @@ inline LiveShow liveShow(bool emulatorAvailable, bool running, bool editorOnIt, 
     return LiveShow::Start;
 }
 
-// Whether View > Live and the toolbar's Live can be used: the panel and keyboard are the Emulated G2's, so not while
-// the editor is on a G2 on USB, which has its own (the user's decision, 2026-10-19).
+// Whether View > Live and the toolbar's Live can be used: available with the Emulated G2 or while connected to a
+// hardware (USB) or virtual G2, whose front panel and keyboard sync over USB + optional hardware MIDI out.
 inline bool liveViewAvailable(bool emulatorAvailable, bool usbG2)
 {
-    return emulatorAvailable && !usbG2;
+    return emulatorAvailable || usbG2;
 }
 
 } // namespace g2ui

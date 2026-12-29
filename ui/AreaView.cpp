@@ -19,6 +19,7 @@
 #include "g2/replace.hpp"
 #include "g2/special.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace g2ui {
@@ -1224,11 +1225,30 @@ void AreaView::mouseDrag(const juce::MouseEvent& e)
         if (!m)
             return;
         const int max = ModulePainter::maxValue(context(*m), *dragHit_.element);
-        const int perStep = SpecialControls::isSeqSlider(*dragHit_.element)
-            ? SpecialControls::seqSliderPixelsPerValue(context(*m)) * (e.mods.isShiftDown() ? 4 : 1)
-            : pixelsPerStep(max, e.mods.isShiftDown());
-        const int steps = (e.getMouseDownY() - e.y) / perStep;
-        setValue(dragHit_, juce::jlimit(0, max, dragStartValue_ + steps), true);
+        const bool slider = dragHit_.element->type.containsIgnoreCase("Slider")
+                         || SpecialControls::isSeqSlider(*dragHit_.element);
+        const auto mode = slider ? KnobControlMode::Vertical : knobControlMode();
+        int nextValue = dragStartValue_;
+        if (mode == KnobControlMode::Circular) {
+            // Classic circular knob drag (Options > Knob Control > Circular, manual p125):
+            // angle around the knob centre mapped over the 270-degree sweep (-135° .. +135° from top).
+            const auto modOrigin = ModulePainter::moduleBounds(*m).getPosition();
+            const auto centre = (ModulePainter::elementBounds(*dragHit_.element) + modOrigin).getCentre().toFloat();
+            const float dx = static_cast<float>(e.x) - centre.x;
+            const float dy = static_cast<float>(e.y) - centre.y;
+            if (dx * dx + dy * dy >= 16.0f) {
+                const float deg = juce::radiansToDegrees(std::atan2(dx, -dy)); // 0° = 12 o'clock, ±180° = 6 o'clock
+                const float t = juce::jlimit(0.0f, 1.0f, (deg + 135.0f) / 270.0f);
+                nextValue = juce::jlimit(0, max, juce::roundToInt(t * static_cast<float>(max)));
+            }
+        } else {
+            const int perStep = SpecialControls::isSeqSlider(*dragHit_.element)
+                ? SpecialControls::seqSliderPixelsPerValue(context(*m)) * (e.mods.isShiftDown() ? 4 : 1)
+                : pixelsPerStep(max, e.mods.isShiftDown());
+            const int deltaPx = mode == KnobControlMode::Horizontal ? (e.x - e.getMouseDownX()) : (e.getMouseDownY() - e.y);
+            nextValue = juce::jlimit(0, max, dragStartValue_ + deltaPx / perStep);
+        }
+        setValue(dragHit_, nextValue, true);
         status(describe(dragHit_));
         overlay_->repaint();
         break;

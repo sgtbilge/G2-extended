@@ -458,8 +458,7 @@ void Client::enqueueFlashNames(u8 type, u8 bank, u8 prog, bool front)
                   }
                   state_.flash[type] = std::move(flashScratch_[type]);
                   flashScratch_[type].clear();
-                  if (observer_)
-                      observer_->stateReplaced();
+                  notifyStateReplaced();
                   if (listener_)
                       listener_->flashNamesChanged(type);
                   // The performance list follows, the last step before 7D 00.
@@ -569,8 +568,7 @@ void Client::handleVersion(const DeviceMessage& m)
     }
     state_ = SynthState{};
     state_.version = *v;
-    if (observer_)
-        observer_->stateReplaced();
+    notifyStateReplaced();
     setStatus(Status::Connected);
     enqueueSync(true);
     sendNext();
@@ -726,8 +724,7 @@ void Client::route(u8 slot, const std::vector<Molecule>& molecules, bool fromRep
             fail(Status::Corrupted);
             return;
         }
-        if (observer_)
-            observer_->slotReplaced(slot);
+        notifySlotReplaced(slot);
         if (!fromReply && listener_)
             listener_->slotChanged(slot);
     }
@@ -824,8 +821,7 @@ void Client::sendPatch(int slot, const Patch& patch, const std::string& name)
         s.name = name;
         s.load = {};
         dirty_[static_cast<std::size_t>(slot)].focus = true;
-        if (observer_)
-            observer_->slotReplaced(slot);
+        notifySlotReplaced(slot);
         return bubble;
     });
 }
@@ -847,8 +843,7 @@ void Client::sendPerformance(const Performance& perf, const std::string& name, s
     const auto bubble = performanceUpload(perf, name);
     enqueueUser([this, bubble, perf, name] {
         state_.setPerformance(perf, name);
-        if (observer_)
-            observer_->stateReplaced();
+        notifyStateReplaced();
         for (int slot = 0; slot < kSlots; ++slot) {
             state_.slots[static_cast<std::size_t>(slot)].load = {};
             dirty_[static_cast<std::size_t>(slot)].focus = true;
@@ -989,6 +984,41 @@ void Client::storeToFlash(int slot, u8 bank, u8 prog)
                     if (options_.readFlashNames)
                         enqueueFlashNames(slot == kSlotSynth ? 1 : 0, 0, 0, false);
                 });
+}
+
+void Client::deleteFromFlash(u8 type, u8 bank, u8 prog)
+{
+    if (type > 1)
+        return;
+    enqueueUser([type, bank, prog] { return Bubble::synth({FlashDelete{type, bank, prog, 0}}); },
+                [this, type](const std::vector<Molecule>& reply) {
+                    for (const auto& m : reply)
+                        if (const auto* r = std::get_if<FlashResult>(&m); r && listener_)
+                            listener_->flashResult(*r);
+                    if (options_.readFlashNames)
+                        enqueueFlashNames(type, 0, 0, false);
+                });
+}
+
+void Client::deleteFlashBank(u8 type, u8 bank)
+{
+    if (type > 1)
+        return;
+    enqueueUser([type, bank] {
+                    return Bubble::synth({FlashDeleteRange{id::FlashDeleteRange, type, bank, 0, bank, 127, 0}});
+                },
+                [this, type](const std::vector<Molecule>& reply) {
+                    for (const auto& m : reply)
+                        if (const auto* r = std::get_if<FlashResult>(&m); r && listener_)
+                            listener_->flashResult(*r);
+                    if (options_.readFlashNames)
+                        enqueueFlashNames(type, 0, 0, false);
+                });
+}
+
+void Client::dumpOne()
+{
+    enqueueUser([] { return Bubble::synth({Request{id::DumpOneRequest}}); });
 }
 
 void Client::playNote(u8 note, bool on)

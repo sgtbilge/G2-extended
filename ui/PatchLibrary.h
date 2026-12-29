@@ -44,11 +44,13 @@ struct LibraryStore {
 
 class PatchLibrary : public juce::DocumentWindow {
 public:
+    enum class Tab { Disk = 0, SynthPatches = 1, SynthPerfs = 2 };
+
     explicit PatchLibrary(LibraryHost host, LibraryStore store = LibraryStore::userSettings());
     ~PatchLibrary() override;
 
-    // Shows the window, reads the folders again and puts the keyboard in the search field.
-    void open();
+    // Shows the window on the requested tab (Disk, Synth Patches, or Synth Perfs), reads folders and focuses search.
+    void open(Tab tab = Tab::Disk);
     // Closing ends an audition.
     void closeButtonPressed() override;
 

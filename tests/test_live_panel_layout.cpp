@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -331,4 +332,21 @@ TEST_CASE("EigenGoom key fill grows from lower third with velocity to full heigh
     // Sustained-only keys stay dimmer than actively held fingers at the same velocity & pressure
     CHECK(sustained.top.a < heldSame.top.a);
     CHECK(std::abs(sustained.heightFraction - heldSame.heightFraction) < 1e-4f);
+
+    // Dedicated unoccluded front-face pressure meter distinguishes PolyAT (cyan) vs Channel AT (coral)
+    const auto none = computeKeyPressure(false, true, false, 0.0f, true);
+    const auto polyMid = computeKeyPressure(false, true, false, 0.5f, true);
+    const auto polyMax = computeKeyPressure(false, true, false, 1.0f, true);
+    const auto chanMid = computeKeyPressure(false, true, false, 0.5f, false);
+    const auto polySus = computeKeyPressure(false, false, true, 0.5f, true);
+
+    CHECK_FALSE(none.visible);
+    CHECK(polyMid.visible);
+    CHECK(polyMid.isPoly);
+    CHECK(std::abs(polyMid.fillFraction - 0.5f) < 1e-4f);
+    CHECK(std::abs(polyMax.fillFraction - 1.0f) < 1e-4f);
+    // PolyAT uses electric cyan (blue-dominant) while Channel AT uses warm coral (red-dominant)
+    CHECK(polyMid.barTop.b > polyMid.barTop.r);
+    CHECK(chanMid.barTop.r > chanMid.barTop.b);
+    CHECK(polySus.barTop.a < polyMid.barTop.a);
 }

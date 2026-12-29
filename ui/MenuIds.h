@@ -7,7 +7,7 @@ namespace g2ui::menuid {
 enum MenuId {
     kNew = 1, kOpen, kSave, kSaveAs, kClearRecent, kNewPerformance, kPerformanceSettings, kPatchLibrary,
     kUndo, kRedo, kDelete, kRename, kCut, kCopy, kPaste, kDuplicate, kSelectAll, kPatchNotes,
-    kRandomize, kMutate, kMutator,
+    kRandomize, kMutate, kMutator, kParameterPages, kPatchAdjuster,
     kZoomIn, kZoomOut, kZoomReset, kShowSettings, kClassicLook, kAnimateCables,
     kAudioSettings, kRemoveBendPoints, kLiveMode, kHideAllCables, kShakeCables, kZoomFit, kSaveSelection, kInsertPatch,
     kRecallInit, kDeleteUnused, kPasteParams, kSaveInitPatch1, kSaveInitPatch2,
@@ -26,10 +26,14 @@ enum MenuId {
     kGetPatchBase = 720,      // + slot
     kSynthEmulated = 730, kEmulatorFirmware, kHostClock, kMixOut34, kEmulatorExpansion,
     kEmulatorBufferBase = 740, // + buffer (EmulatorHost::emulatorBuffer)
-    kEmulatedMenu = 750,       // Synth > Emulated G2, a submenu (MenuBar.h)
-    // Opt-in deviations from the original editor (View menu).
+    kEmulatedMenu = 750,       // Synth > Emulated G2 submenu (MenuBar.h)
+    kSlotFileMenu = 751,       // File > Slot Actions submenu
+    kMidiControllersMenu = 752,// Patch > MIDI Controllers submenu
+    kDiagnosticsMenu = 753,    // Settings > Diagnostics submenu (USB log)
+    kPerfModeToggle = 760, kSendControllerSnapshot, kDumpOne,
+    // Opt-in deviations & classic options.
     kWheelEditsKnobs = 800, kDoubleClickMorph, kDoubleClickReset, kDoubleClickNothing, kShowLoadEstimate,
-    kMorphGroupColours,
+    kMorphGroupColours, kKnobModeVertical, kKnobModeCircular, kKnobModeHorizontal,
 };
 
 // The Open Recent entries: as many as the list keeps (MainView: 12).

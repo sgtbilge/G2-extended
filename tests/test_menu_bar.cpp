@@ -1,5 +1,5 @@
-// The menu bar (MenuBar.h): the original editor's menus (SMNU 128), and a Synth menu for a G2 on USB or the
-// Emulated G2.
+// The menu bar (MenuBar.h): streamlined 6-menu layout (File, Edit, Patch, View, Synth, Settings)
+// keeping every G2 and G2fresh command in one clear place with zero duplicates or orphans.
 #include <catch2/catch_test_macros.hpp>
 
 #include "LiveShow.h"
@@ -22,63 +22,71 @@ bool has(const std::vector<int>& items, int id)
 
 } // namespace
 
-TEST_CASE("The menu bar has the original's menus, in its order")
+TEST_CASE("The menu bar uses the streamlined 6-menu organization")
 {
-    // The original's menu script: File, Edit, Patch, Performance, Synth, Setup, Tools (Window and Help on Windows).
-    // G2fresh adds View after Edit, as Mac apps have it, and Help for the USB log.
-    CHECK(menubar::names(true)
-          == std::vector<std::string>{"File", "Edit", "View", "Patch", "Performance", "Synth", "Setup", "Tools", "Help"});
-    CHECK(menubar::names(false) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Performance", "Setup", "Tools"});
+    CHECK(menubar::names(true) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Synth", "Settings"});
+    CHECK(menubar::names(false) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Settings"});
 }
 
-TEST_CASE("Each menu holds its own commands, and every command is in one menu")
+TEST_CASE("Each menu holds its own commands, and every command is in exactly one menu")
 {
     using menubar::items;
-    // Edit: only the editing commands, as the original's Edit menu.
+
     CHECK(items("Edit")
-          == std::vector<int>{kUndo, kRedo, kSeparator, kCut, kCopy, kPaste, kDuplicate, kPasteParams, kDelete, kSelectAll});
-    // Patch: the original's Patch Settings and Textpad (SMNU 1005, 1002) and Delete Unused Modules (305), with the
-    // patch's own commands that were in Edit and View.
-    for (const int id : {int(kShowSettings), int(kPatchNotes), int(kRename), int(kCopyVariationBase), int(kRecallInit),
-                         int(kInsertPatch), int(kSaveSelection), int(kDeleteUnused), int(kRemoveBendPoints)})
+          == std::vector<int>{kUndo, kRedo, kSeparator, kCut, kCopy, kPaste, kPasteParams, kDuplicate, kDelete,
+                              kSeparator, kSelectAll});
+
+    // Patch consolidates patch settings, performance settings, parameter pages, adjuster, variations, mutator, and MIDI controller tools
+    for (const int id : {int(kShowSettings), int(kPatchNotes), int(kRename), int(kPerformanceSettings),
+                         int(kParameterPages), int(kPatchAdjuster),
+                         int(kCopyVariationBase), int(kRecallInit), int(kMutator), int(kRandomize), int(kMutate),
+                         int(kInsertPatch), int(kDeleteUnused), int(kRemoveBendPoints), int(kMidiControllersMenu)})
         CHECK(has(items("Patch"), id));
-    CHECK(items("Performance") == std::vector<int>{kPerformanceSettings}); // SMNU 350
-    // Tools: the original's Patch Mutator (1090) and MIDI assignment (1086-1088), with Randomize and Mutate.
-    CHECK(items("Tools")
-          == std::vector<int>{kMutator, kRandomize, kMutate, kSeparator, kAssignMidiSelection, kDeassignMidiSelection,
-                              kDeassignAllMidi});
-    // Synth: which synth, then what goes to and from it; the Emulated G2's own options in one submenu.
+    CHECK(items("MIDI Controllers")
+          == std::vector<int>{kAssignMidiSelection, kDeassignMidiSelection, kDeassignAllMidi});
+
+    // File keeps standard document actions up front and groups Clavia slot actions cleanly in a submenu
+    CHECK(has(items("File"), kSlotFileMenu));
+    CHECK(items("Slot Actions")
+          == std::vector<int>{kNewToBase, kOpenToBase, kSaveFromBase, kSeparator, kSaveInitPatch1, kSaveInitPatch2});
+
+    // Synth consolidates hardware G2, emulated G2, transfers, banks, synth settings, and MIDI dump utilities
     CHECK(items("Synth")
-          == std::vector<int>{kSynthG2, kSynthEmulated, kSynthDisconnect, kSeparator, kSynthSettings, kSeparator,
-                              kSendPatchBase, kSendPerformance, kGetPatchBase, kGetPerformance, kUnbind, kSynthMemory,
-                              kSeparator, kEmulatedMenu});
+          == std::vector<int>{kSynthG2, kSynthEmulated, kSynthDisconnect, kSeparator,
+                              kSendPatchBase, kSendPerformance, kGetPatchBase, kGetPerformance, kUnbind, kPerfModeToggle,
+                              kSeparator, kSynthMemory, kSynthSettings, kSeparator,
+                              kSendControllerSnapshot, kDumpOne, kSeparator, kEmulatedMenu});
     CHECK(items("Emulated G2")
           == std::vector<int>{kEmulatorFirmware, kSeparator, kEmulatorBufferBase, kEmulatorExpansion, kSeparator,
                               kHostClock, kMixOut34});
-    CHECK(items("Setup")
-          == std::vector<int>{kAudioSettings, kMidiOutOff, kSeparator, kWheelEditsKnobs, kDoubleClickMorph});
-    CHECK(items("Help") == std::vector<int>{kShowUsbLog, kFullUsbLog});
 
-    // Every command the menus had is in exactly one menu, but the Virtual G2 (a stand-in without sound, for
-    // developers: g2bridge --emulator).
+    // Settings consolidates Audio/MIDI, knob control mode, editor controls, and USB diagnostics
+    CHECK(items("Settings")
+          == std::vector<int>{kAudioSettings, kMidiOutOff, kSeparator, kKnobModeVertical, kWheelEditsKnobs,
+                              kDoubleClickMorph, kSeparator, kDiagnosticsMenu});
+    CHECK(items("Diagnostics") == std::vector<int>{kShowUsbLog, kFullUsbLog});
+
+    // Every leaf command appears in exactly one menu or submenu (and never Virtual G2)
     const std::set<int> all{kNew, kNewPerformance, kOpen, kNewToBase, kOpenToBase, kRecentBase, kPatchLibrary, kSave,
                             kSaveAs, kSaveFromBase, kSaveInitPatch1, kSaveInitPatch2, kPerformanceSettings, kUndo, kRedo,
-                            kCut, kCopy, kPaste, kDuplicate, kPasteParams, kDelete, kSelectAll, kSaveSelection,
-                            kInsertPatch, kCopyVariationBase, kRecallInit, kRandomize, kMutate, kMutator, kRename,
+                            kCut, kCopy, kPaste, kDuplicate, kSelectAll, kSaveSelection, kInsertPatch, kCopyVariationBase,
+                            kRecallInit, kRandomize, kMutate, kMutator, kParameterPages, kPatchAdjuster, kRename,
                             kPatchNotes, kDeleteUnused, kAssignMidiSelection, kDeassignMidiSelection, kDeassignAllMidi,
-                            kLiveMode, kZoomIn, kZoomOut, kZoomReset, kZoomFit, kShowSettings, kCablesBase,
-                            kHideAllCables, kShakeCables, kCableStyleBase, kCableOpacityBase, kRemoveBendPoints,
-                            kClassicLook, kAnimateCables, kWheelEditsKnobs, kDoubleClickMorph, kMorphGroupColours,
+                            kLiveMode, kZoomIn, kZoomOut, kZoomReset, kZoomFit, kShowSettings, kCablesBase, kHideAllCables,
+                            kShakeCables, kCableStyleBase, kCableOpacityBase, kRemoveBendPoints, kClassicLook,
+                            kAnimateCables, kKnobModeVertical, kWheelEditsKnobs, kDoubleClickMorph, kMorphGroupColours,
                             kShowLoadEstimate, kAudioSettings, kMidiOutOff, kSynthG2, kSynthEmulated, kEmulatorFirmware,
                             kHostClock, kMixOut34, kEmulatorBufferBase, kEmulatorExpansion, kSynthDisconnect,
-                            kSynthSettings, kSendPerformance, kSendPatchBase, kGetPatchBase, kGetPerformance,
-                            kSynthMemory, kUnbind, kShowUsbLog, kFullUsbLog};
+                            kSynthSettings, kSendPerformance, kSendPatchBase, kGetPatchBase, kGetPerformance, kSynthMemory,
+                            kUnbind, kPerfModeToggle, kSendControllerSnapshot, kDumpOne, kShowUsbLog, kFullUsbLog,
+                            kDelete, kPasteParams};
     std::map<int, int> seen;
     for (const auto& menu : menubar::names(true))
         for (const int id : items(menu))
             ++seen[id];
-    for (const int id : items("Emulated G2"))
-        ++seen[id];
+    for (const std::string sub : {"Slot Actions", "MIDI Controllers", "Emulated G2", "Diagnostics"})
+        for (const int id : items(sub))
+            ++seen[id];
     for (const int id : all) {
         INFO("command " << id);
         CHECK(seen[id] == 1);
@@ -86,11 +94,10 @@ TEST_CASE("Each menu holds its own commands, and every command is in one menu")
     CHECK(seen.count(kSynthVirtual) == 0);
 }
 
-TEST_CASE("The Live view is greyed while a G2 on USB is connected")
+TEST_CASE("The Live view is available with the Emulated G2 or a connected G2 on USB")
 {
-    // The user's decision (2026-10-19): the Live panel and keyboard are the Emulated G2's; a real G2 has its own.
-    // Not connected, showing it starts the Emulated G2 (LiveShow.h).
     CHECK(liveViewAvailable(true, false));
-    CHECK_FALSE(liveViewAvailable(true, true));
-    CHECK_FALSE(liveViewAvailable(false, false)); // a build without the emulator
+    CHECK(liveViewAvailable(true, true));
+    CHECK(liveViewAvailable(false, true));
+    CHECK_FALSE(liveViewAvailable(false, false));
 }

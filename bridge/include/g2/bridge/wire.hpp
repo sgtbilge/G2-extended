@@ -75,6 +75,9 @@ enum class Op : u8 {
     PlayNote = 19,         // note, on
     Edit = 20,             // slot (4: the performance), bytes molecules
     SetSynthSettings = 21, // molecule: SynthData
+    DeleteFromFlash = 22,  // type, bank, prog
+    DeleteFlashBank = 23,  // type, bank
+    DumpOne = 24,          // (no body)
 };
 
 // Listener callbacks, in Event messages.

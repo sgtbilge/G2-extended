@@ -460,6 +460,19 @@ void setKnobDoubleClick(KnobDoubleClick action)
                                                                                     : "morph");
 }
 
+KnobControlMode knobControlMode()
+{
+    const auto v = userSettings().getValue("knobControlMode", "vertical");
+    return v == "circular" ? KnobControlMode::Circular : v == "horizontal" ? KnobControlMode::Horizontal : KnobControlMode::Vertical;
+}
+
+void setKnobControlMode(KnobControlMode mode)
+{
+    userSettings().setValue("knobControlMode", mode == KnobControlMode::Circular     ? "circular"
+                                               : mode == KnobControlMode::Horizontal ? "horizontal"
+                                                                                     : "vertical");
+}
+
 bool morphGroupColours()
 {
     return userSettings().getBoolValue("morphGroupColours", false);

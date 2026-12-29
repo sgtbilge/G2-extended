@@ -27,42 +27,113 @@ void launch(std::unique_ptr<juce::Component> content, const juce::String& title,
     o.launchAsync();
 }
 
-class NotesEditor : public juce::Component {
+class NotesPanel : public juce::Component, private juce::ChangeListener, private juce::Timer {
 public:
-    explicit NotesEditor(PatchDocument& doc) : doc_(doc)
+    explicit NotesPanel(PatchDocument& doc, bool modal) : doc_(doc), modal_(modal)
     {
         editor_.setMultiLine(true, true);
         editor_.setReturnKeyStartsNewLine(true);
         editor_.setFont(theme::font());
         editor_.setInputRestrictions(kMaxNotes);
-        editor_.setText(juce::String(doc.patch().notes), false);
+        editor_.onTextChange = [this] {
+            if (syncing_)
+                return;
+            dirty_ = true;
+            updateCount();
+            if (!modal_)
+                startTimer(450); // apply live shortly after typing pauses
+        };
+        editor_.onFocusLost = [this] {
+            if (!modal_)
+                commitIfChanged();
+        };
         info_.setFont(theme::font());
         info_.setColour(juce::Label::textColourId, juce::Colour(0xffa8adb6));
-        info_.setText("Notes are saved with the patch (up to 1024 characters).", juce::dontSendNotification);
-        ok_.onClick = [this] {
-            const auto text = editor_.getText().replace("\r\n", "\n").toStdString();
-            doc_.perform("Edit patch notes", [&](g2::Patch& p) { p.notes = text; });
-            close();
-        };
-        cancel_.onClick = [this] { close(); };
-        for (auto* c : std::initializer_list<juce::Component*>{&editor_, &info_, &ok_, &cancel_})
-            addAndMakeVisible(c);
-        setSize(520, 380);
+        addAndMakeVisible(editor_);
+        addAndMakeVisible(info_);
+        if (modal_) {
+            ok_.onClick = [this] {
+                commitIfChanged();
+                close();
+            };
+            cancel_.onClick = [this] { close(); };
+            addAndMakeVisible(ok_);
+            addAndMakeVisible(cancel_);
+        }
+        syncFromDocument();
+        doc_.addChangeListener(this);
+        setSize(480, 340);
+    }
+
+    ~NotesPanel() override
+    {
+        stopTimer();
+        if (!modal_)
+            commitIfChanged();
+        doc_.removeChangeListener(this);
+    }
+
+    void commitIfChanged()
+    {
+        stopTimer();
+        if (!dirty_)
+            return;
+        const auto text = editor_.getText().replace("\r\n", "\n").toStdString();
+        dirty_ = false;
+        if (text == doc_.patch().notes)
+            return;
+        syncing_ = true;
+        doc_.perform("Edit patch notes", [&](g2::Patch& p) { p.notes = text; });
+        syncing_ = false;
+    }
+
+    void syncFromDocument()
+    {
+        if (syncing_)
+            return;
+        const juce::String next(doc_.patch().notes);
+        const int gen = doc_.generation();
+        const int slot = doc_.slot();
+        const bool switched = (gen != lastGen_ || slot != lastSlot_);
+        if (switched && !modal_)
+            commitIfChanged();
+        lastGen_ = gen;
+        lastSlot_ = slot;
+        if (switched || (!editor_.hasKeyboardFocus(true) && editor_.getText() != next)) {
+            syncing_ = true;
+            editor_.setText(next, false);
+            dirty_ = false;
+            syncing_ = false;
+            updateCount();
+        }
+        if (auto* w = findParentComponentOfClass<juce::DocumentWindow>())
+            w->setName("Textpad (Patch Notes): " + doc_.name());
     }
 
     void resized() override
     {
         auto r = getLocalBounds().reduced(12);
-        auto buttons = r.removeFromBottom(30);
-        ok_.setBounds(buttons.removeFromRight(90));
-        buttons.removeFromRight(8);
-        cancel_.setBounds(buttons.removeFromRight(90));
-        info_.setBounds(buttons);
+        auto bottom = r.removeFromBottom(modal_ ? 30 : 20);
+        if (modal_) {
+            ok_.setBounds(bottom.removeFromRight(90));
+            bottom.removeFromRight(8);
+            cancel_.setBounds(bottom.removeFromRight(90));
+        }
+        info_.setBounds(bottom);
         r.removeFromBottom(8);
         editor_.setBounds(r);
     }
 
 private:
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { syncFromDocument(); }
+    void timerCallback() override { commitIfChanged(); }
+    void updateCount()
+    {
+        const int len = editor_.getText().length();
+        info_.setText(juce::String(len) + " / " + juce::String(kMaxNotes) + " chars"
+                          + (modal_ ? juce::String() : juce::String("   (saved with the patch automatically)")),
+                      juce::dontSendNotification);
+    }
     void close()
     {
         if (auto* w = findParentComponentOfClass<juce::DialogWindow>())
@@ -70,9 +141,40 @@ private:
     }
 
     PatchDocument& doc_;
+    bool modal_ = false;
+    bool syncing_ = false;
+    bool dirty_ = false;
+    int lastGen_ = -1;
+    int lastSlot_ = -1;
     juce::TextEditor editor_;
     juce::Label info_;
     juce::TextButton ok_{"OK"}, cancel_{"Cancel"};
+};
+
+class NotesWindow : public juce::DocumentWindow {
+public:
+    explicit NotesWindow(PatchDocument& doc)
+        : DocumentWindow("Textpad (Patch Notes): " + doc.name(), juce::Colour(0xff2e3035),
+                         DocumentWindow::closeButton | DocumentWindow::minimiseButton),
+          panel_(std::make_unique<NotesPanel>(doc, false))
+    {
+        setUsingNativeTitleBar(true);
+        setContentNonOwned(panel_.get(), true);
+        setResizable(true, true);
+        setResizeLimits(320, 220, 900, 800);
+        centreWithSize(panel_->getWidth(), panel_->getHeight());
+    }
+
+    ~NotesWindow() override { clearContentComponent(); }
+
+    void closeButtonPressed() override
+    {
+        panel_->commitIfChanged();
+        setVisible(false);
+    }
+
+private:
+    std::unique_ptr<NotesPanel> panel_;
 };
 
 // Columns MIDI Ctrl, Module, Parameter, as the original's (CDialogMIDIControl::InitDialog @00031476).
@@ -329,9 +431,14 @@ private:
 
 } // namespace
 
+std::unique_ptr<juce::DocumentWindow> makePatchNotesWindow(PatchDocument& doc)
+{
+    return std::make_unique<NotesWindow>(doc);
+}
+
 void showPatchNotes(PatchDocument& doc, juce::Component* parent)
 {
-    launch(std::make_unique<NotesEditor>(doc), "Patch Notes: " + doc.name(), parent);
+    launch(std::make_unique<NotesPanel>(doc, true), "Patch Notes: " + doc.name(), parent);
 }
 
 void showMidiCcDialog(PatchDocument& doc, g2::Location loc, std::uint8_t module, std::uint8_t param, juce::Component* parent)

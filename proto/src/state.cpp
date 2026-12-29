@@ -229,6 +229,8 @@ void SynthState::setPerformance(const Performance& perf, const std::string& name
     for (int i = 0; i < kSlots; ++i) {
         slots[static_cast<std::size_t>(i)].patch = perf.slots[static_cast<std::size_t>(i)];
         slots[static_cast<std::size_t>(i)].name = perf.header.slots[static_cast<std::size_t>(i)].patchName;
+        slotEnabled[static_cast<std::size_t>(i)] = perf.header.slots[static_cast<std::size_t>(i)].enabled != 0;
+        keyboardEnabled[static_cast<std::size_t>(i)] = perf.header.slots[static_cast<std::size_t>(i)].keyboard != 0;
     }
     globalKnobs = perf.globalKnobs;
     globalKnobs.resize(kKnobCount);
@@ -441,6 +443,13 @@ bool applyToSynth(SynthState& s, const Molecule& molecule)
             },
             [&](const SlotFlags& m) {
                 (m.id == id::SlotSelection ? s.slotEnabled : s.keyboardEnabled) = m.slots;
+                for (int i = 0; i < kSlots; ++i) {
+                    auto& ss = s.perfHeader.slots[static_cast<std::size_t>(i)];
+                    if (m.id == id::SlotSelection)
+                        ss.enabled = m.slots[static_cast<std::size_t>(i)] ? 1 : 0;
+                    else
+                        ss.keyboard = m.slots[static_cast<std::size_t>(i)] ? 1 : 0;
+                }
                 return true;
             },
             [&](const SlotFocus& m) {
@@ -450,6 +459,10 @@ bool applyToSynth(SynthState& s, const Molecule& molecule)
             [&](const SectionDump& m) {
                 if (const auto* h = std::get_if<file::PerfHeader>(&m.section.payload)) {
                     s.perfHeader = *h;
+                    for (int i = 0; i < kSlots; ++i) {
+                        s.slotEnabled[static_cast<std::size_t>(i)] = h->slots[static_cast<std::size_t>(i)].enabled != 0;
+                        s.keyboardEnabled[static_cast<std::size_t>(i)] = h->slots[static_cast<std::size_t>(i)].keyboard != 0;
+                    }
                     return true;
                 }
                 if (m.section.id == file::kGlobalKnobMap)

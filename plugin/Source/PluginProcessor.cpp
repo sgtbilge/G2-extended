@@ -85,7 +85,11 @@ G2EditorProcessor::G2EditorProcessor() : AudioProcessor(buses())
     stateBytes_ = encodeState();
     document_.addChangeListener(this);
     automation_ = std::make_unique<AutomationBank>(*this, document_);
-    midiOut_.onChange = [this] { refreshState(); };
+    midiOut_.onChange = [this] {
+        updateUsbNoteBridge();
+        refreshState();
+    };
+    synth_.onBeforeTick = [this] { drainUsbMidi(); };
     synth_.addChangeListener(this);
 #if G2FRESH_EMULATOR
     // A new instance plays the emulated G2 at once; a project's instance once its state is in (setStateInformation
@@ -101,6 +105,10 @@ G2EditorProcessor::G2EditorProcessor() : AudioProcessor(buses())
 G2EditorProcessor::~G2EditorProcessor()
 {
     stopTimer();
+    usbNoteBridgeActive_.store(false, std::memory_order_release);
+    synth_.onBeforeTick = nullptr;
+    usbNotes_.releaseAll([this](std::uint8_t note, bool on) { synth_.playNote(note, on); });
+    releaseHardwareKeys();
     synth_.removeChangeListener(this);
     document_.removeChangeListener(this);
     synth_.disconnect(); // the emulated G2's link, before the emulator goes
@@ -507,15 +515,93 @@ void G2EditorProcessor::timerCallback() {}
 void G2EditorProcessor::applySynthSettings() {}
 #endif
 
-#if G2FRESH_EMULATOR
+bool G2EditorProcessor::hardwarePanelActive() const
+{
+    return emulated_ == nullptr
+        && (synth_.kind() == g2ui::SynthSync::Kind::G2 || synth_.kind() == g2ui::SynthSync::Kind::Virtual)
+        && synth_.link() != nullptr;
+}
+
+void G2EditorProcessor::applyHardwareAction(const g2ui::HardwarePanelAction& action)
+{
+    using Kind = g2ui::HardwarePanelAction::Kind;
+    switch (action.kind) {
+    case Kind::None: break;
+    case Kind::SelectSlot: synth_.hardwareSelectSlot(action.slot); break;
+    case Kind::SelectVariation: synth_.hardwareSelectVariation(action.slot, action.variation); break;
+    case Kind::SetParam:
+        synth_.hardwareSetParam(action.slot, action.location, action.module, action.param, action.value, action.variation);
+        break;
+    case Kind::SetPageFocus: synth_.hardwareSetPageFocus(action.slot, action.page); break;
+    case Kind::TogglePerfMode: synth_.hardwareSetPerfMode(action.perfMode); break;
+    }
+}
+
+void G2EditorProcessor::releaseHardwareKeys()
+{
+    for (auto& k : hardwareKeys_) {
+        if (k.note < 0)
+            continue;
+        const auto note = static_cast<std::uint8_t>(k.note);
+        if (k.usedUsb) {
+            synth_.playNote(note, false);
+        } else {
+            const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0x80 | (k.channel & 0x0F)), note, 64};
+            midiOut_.sendNow(msg);
+        }
+        k = {};
+    }
+}
+
+void G2EditorProcessor::updateUsbNoteBridge()
+{
+    const bool active = hardwarePanelActive() && synth_.ready() && !midiOut_.isActive();
+    const bool was = usbNoteBridgeActive_.exchange(active, std::memory_order_acq_rel);
+    if (was && !active) {
+        drainUsbMidi();
+        usbNotes_.releaseAll([this](std::uint8_t note, bool on) { synth_.playNote(note, on); });
+    }
+}
+
+void G2EditorProcessor::drainUsbMidi()
+{
+    const int ready = usbMidiFifo_.getNumReady();
+    if (ready <= 0)
+        return;
+    const auto scope = usbMidiFifo_.read(ready);
+    const bool send = hardwarePanelActive() && synth_.ready() && !midiOut_.isActive();
+    auto handle = [&](const UsbMidiMsg& msg) {
+        if (!send)
+            return;
+        usbNotes_.process(msg.data.data(), msg.size, [this](std::uint8_t note, bool on) { synth_.playNote(note, on); });
+    };
+    for (int i = 0; i < scope.blockSize1; ++i)
+        handle(usbMidiRing_[static_cast<std::size_t>(scope.startIndex1 + i)]);
+    for (int i = 0; i < scope.blockSize2; ++i)
+        handle(usbMidiRing_[static_cast<std::size_t>(scope.startIndex2 + i)]);
+}
+
+float G2EditorProcessor::masterLevel() const
+{
+    if (hardwarePanelActive() && synth_.ready()) {
+        const auto* link = synth_.link();
+        return hardwarePanel_.activeGainNormalized(link->state(), link->stateRevision());
+    }
+    return masterLevel_;
+}
+
 void G2EditorProcessor::emulatorMidi(std::span<const std::uint8_t> bytes)
 {
     liveMidi_.processRaw(bytes.data(), bytes.size());
+#if G2FRESH_EMULATOR
     // The machine's MIDI queue is thread-safe; emulated_ changes only on this thread.
-    if (emulated_ != nullptr)
+    if (emulated_ != nullptr) {
         static_cast<EmulatedSoundEngine&>(*emulated_).machine().midiIn(bytes);
-}
+        return;
+    }
 #endif
+    midiOut_.sendNow(bytes);
+}
 
 #if G2FRESH_EMULATOR
 namespace {
@@ -603,89 +689,217 @@ g2ui::PanelLed toUi(g2emu::PanelLed l)
 }
 
 } // namespace
+#endif
 
 g2ui::PanelSnapshot G2EditorProcessor::panel() const
 {
     g2ui::PanelSnapshot s;
-    if (emulated_ == nullptr)
+#if G2FRESH_EMULATOR
+    if (emulated_ != nullptr) {
+        const auto p = static_cast<EmulatedSoundEngine&>(*emulated_).machine().panel();
+        s.live = true;
+        s.generation = p.generation;
+        for (std::size_t d = 0; d < p.displays.size() && d < s.displays.size(); ++d) {
+            if (!p.displays[d].on)
+                continue;
+            auto& out = s.displays[d];
+            out.columns = g2emu::PanelDisplay::Columns;
+            out.rows = g2emu::PanelDisplay::Rows;
+            for (int r = 0; r < out.rows; ++r)
+                out.text.push_back(p.displays[d].text(r));
+        }
+        for (int i = 0; i < g2emu::PanelLedCount; ++i)
+            if (const auto u = toUi(static_cast<g2emu::PanelLed>(i)); u != g2ui::PanelLed::Count)
+                s.leds[static_cast<std::size_t>(u)] = p.leds[static_cast<std::size_t>(i)] ? 1.0f : 0.0f;
+        // the wheels' LEDs are not the OS's: lit while the instrument is on
+        for (auto l : {g2ui::PanelLed::ModWheel, g2ui::PanelLed::GlobalWheel1, g2ui::PanelLed::GlobalWheel2})
+            s.leds[static_cast<std::size_t>(l)] = 1.0f;
+        for (std::size_t k = 0; k < s.rings.size(); ++k)
+            for (const bool on : p.rings[k])
+                s.rings[k].push_back(on ? 1.0f : 0.0f);
         return s;
-    const auto p = static_cast<EmulatedSoundEngine&>(*emulated_).machine().panel();
-    s.live = true;
-    s.generation = p.generation;
-    for (std::size_t d = 0; d < p.displays.size() && d < s.displays.size(); ++d) {
-        if (!p.displays[d].on)
-            continue;
-        auto& out = s.displays[d];
-        out.columns = g2emu::PanelDisplay::Columns;
-        out.rows = g2emu::PanelDisplay::Rows;
-        for (int r = 0; r < out.rows; ++r)
-            out.text.push_back(p.displays[d].text(r));
     }
-    for (int i = 0; i < g2emu::PanelLedCount; ++i)
-        if (const auto u = toUi(static_cast<g2emu::PanelLed>(i)); u != g2ui::PanelLed::Count)
-            s.leds[static_cast<std::size_t>(u)] = p.leds[static_cast<std::size_t>(i)] ? 1.0f : 0.0f;
-    // the wheels' LEDs are not the OS's: lit while the instrument is on
-    for (auto l : {g2ui::PanelLed::ModWheel, g2ui::PanelLed::GlobalWheel1, g2ui::PanelLed::GlobalWheel2})
-        s.leds[static_cast<std::size_t>(l)] = 1.0f;
-    for (std::size_t k = 0; k < s.rings.size(); ++k)
-        for (const bool on : p.rings[k])
-            s.rings[k].push_back(on ? 1.0f : 0.0f);
+#endif
+    if (hardwarePanelActive()) {
+        const auto* link = synth_.link();
+        const auto rev = link->stateRevision();
+        hardwarePanel_.syncFromState(link->state(), rev);
+        const auto m = liveMidi_.snapshot();
+        return hardwarePanel_.snapshot(link->state(), rev, link->connected(), synth_.ready(),
+                                       m.anyActive() || m.sustain);
+    }
     return s;
 }
 
 void G2EditorProcessor::panelButton(g2ui::PanelButton button, bool down)
 {
-    if (emulated_ != nullptr)
+#if G2FRESH_EMULATOR
+    if (emulated_ != nullptr) {
         if (const auto b = toEmu(button))
             static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelButton(*b, down);
+        return;
+    }
+#endif
+    if (hardwarePanelActive() && synth_.ready()) {
+        const auto* link = synth_.link();
+        const auto rev = link->stateRevision();
+        hardwarePanel_.syncFromState(link->state(), rev);
+        applyHardwareAction(hardwarePanel_.handleButton(link->state(), rev, button, down));
+    }
 }
 
 void G2EditorProcessor::panelEncoder(int encoder, int steps)
 {
-    if (emulated_ != nullptr && encoder >= 0 && encoder < g2emu::PanelEncoderCount)
-        static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelEncoder(static_cast<g2emu::PanelEncoder>(encoder), steps);
+#if G2FRESH_EMULATOR
+    if (emulated_ != nullptr) {
+        if (encoder >= 0 && encoder < g2emu::PanelEncoderCount)
+            static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelEncoder(static_cast<g2emu::PanelEncoder>(encoder), steps);
+        return;
+    }
+#endif
+    if (hardwarePanelActive() && synth_.ready()) {
+        const auto* link = synth_.link();
+        const auto rev = link->stateRevision();
+        hardwarePanel_.syncFromState(link->state(), rev);
+        applyHardwareAction(hardwarePanel_.handleEncoder(link->state(), rev, encoder, steps));
+    }
 }
 
 void G2EditorProcessor::panelAnalog(g2ui::PanelAnalog control, float value)
 {
     using U = g2ui::PanelAnalog;
-    using E = g2emu::PanelAnalog;
+    if (hardwarePanelActive() && synth_.ready()) {
+        const auto* link = synth_.link();
+        const auto rev = link->stateRevision();
+        const auto& st = link->state();
+        const int slot = hardwarePanel_.activeSlot(st, rev);
+        const auto var = hardwarePanel_.activeVariation(st, rev, slot);
+        const auto ch = static_cast<std::uint8_t>(hardwarePanel_.activeMidiChannel(st, rev) & 0x0F);
+
+        if (control == U::MasterLevel) {
+            const auto val = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(value * 127.0f)), 0, 127));
+            constexpr auto loc = g2::Location::Settings;
+            constexpr auto mod = static_cast<std::uint8_t>(g2::edit::Setting::Gain);
+            if (g2::edit::settingValue(st.slots[static_cast<std::size_t>(slot)].patch, g2::edit::Setting::Gain, 1, var) == 0)
+                synth_.hardwareSetParam(slot, loc, mod, 1, 1, var);
+            hardwarePanel_.recordPendingParam(slot, loc, mod, 0, var, val, rev);
+            synth_.hardwareSetParam(slot, loc, mod, 0, val, var);
+            return;
+        }
+        if (control == U::PitchStick) {
+            const float centered = (std::clamp(value, 0.0f, 1.0f) - 0.5f) * 2.0f;
+            const int bend = std::clamp(static_cast<int>(std::lround(8192.0f + centered * 8191.0f)), 0, 16383);
+            const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0xE0 | ch), static_cast<std::uint8_t>(bend & 0x7F),
+                                         static_cast<std::uint8_t>((bend >> 7) & 0x7F)};
+            liveMidi_.processRaw(msg, 3);
+            midiOut_.sendNow(msg);
+            return;
+        }
+        if (control == U::ModWheel) {
+            const auto cc = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(value * 127.0f)), 0, 127));
+            const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0xB0 | ch), 1, cc};
+            liveMidi_.processRaw(msg, 3);
+            midiOut_.sendNow(msg);
+            return;
+        }
+        if (control == U::GlobalWheel1 || control == U::GlobalWheel2) {
+            const auto param = static_cast<std::uint8_t>(control == U::GlobalWheel1 ? 4 : 7);
+            const auto val = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(value * 127.0f)), 0, 127));
+            constexpr auto loc = g2::Location::Settings;
+            constexpr auto mod = static_cast<std::uint8_t>(g2::edit::Setting::Morph);
+            hardwarePanel_.recordPendingParam(slot, loc, mod, param, var, val, rev);
+            synth_.hardwareSetParam(slot, loc, mod, param, val, var);
+            return;
+        }
+        return;
+    }
+
     if (control == U::MasterLevel) { // kept with the project, as the knob stays where it is on a G2
         masterLevel_ = std::clamp(value, 0.0f, 1.0f);
         refreshState();
     }
     if (control == U::MicLevel) { // not the OS's: the microphone preamp's gain (kept with the project too)
         micLevel_ = std::clamp(value, 0.0f, 1.0f);
+#if G2FRESH_EMULATOR
         if (emulated_ != nullptr)
             static_cast<EmulatedSoundEngine&>(*emulated_).setMic(micInput_, micLevel_);
+#endif
         refreshState();
         return;
     }
+#if G2FRESH_EMULATOR
     if (emulated_ == nullptr)
         return;
+    using E = g2emu::PanelAnalog;
     const E e = control == U::MasterLevel ? E::MasterLevel : control == U::PitchStick ? E::PitchStick
               : control == U::ModWheel    ? E::ModWheel    : control == U::GlobalWheel1 ? E::GlobalWheel1
                                                                                          : E::GlobalWheel2;
     static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelAnalog(e, value);
+#endif
 }
 
 bool G2EditorProcessor::panelKey(int midiNote, bool down, float velocity)
 {
-    // The G2X's 61 keys: key 0 is C1 (MIDI 36), as the OS plays it (test "on a G2X: the lowest key...").
-    const int key = midiNote - 36;
-    if (emulated_ == nullptr || key < 0 || key > 60)
-        return false;
-    const int vel = std::clamp(static_cast<int>(std::lround(velocity * 127)), 1, 127);
-    liveMidi_.noteEvent(midiNote, down, vel, false);
-    static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelKey(key, down, vel);
-    return true;
-}
+#if G2FRESH_EMULATOR
+    if (emulated_ != nullptr) {
+        // The G2X's 61 keys: key 0 is C1 (MIDI 36), as the OS plays it (test "on a G2X: the lowest key...").
+        const int key = midiNote - 36;
+        if (key < 0 || key > 60)
+            return false;
+        const int vel = std::clamp(static_cast<int>(std::lround(velocity * 127)), 1, 127);
+        liveMidi_.noteEvent(midiNote, down, vel, false);
+        static_cast<EmulatedSoundEngine&>(*emulated_).machine().panelKey(key, down, vel);
+        return true;
+    }
 #endif
+    if (hardwarePanelActive() && synth_.ready() && midiNote >= 0 && midiNote < 128) {
+        const auto* link = synth_.link();
+        const auto rev = link->stateRevision();
+        auto& held = hardwareKeys_[static_cast<std::size_t>(midiNote)];
+        if (down) {
+            const int shifted = std::clamp(midiNote + hardwarePanel_.octaveShift() * 12, 0, 127);
+            const int vel = std::clamp(static_cast<int>(std::lround(velocity * 127.0f)), 1, 127);
+            const auto ch = static_cast<std::uint8_t>(hardwarePanel_.activeMidiChannel(link->state(), rev) & 0x0F);
+            liveMidi_.noteEvent(shifted, true, vel, false);
+            const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0x90 | ch), static_cast<std::uint8_t>(shifted),
+                                         static_cast<std::uint8_t>(vel)};
+            const bool sentMidi = midiOut_.sendNow(msg);
+            if (!sentMidi)
+                synth_.playNote(static_cast<std::uint8_t>(shifted), true);
+            held = {static_cast<std::int8_t>(shifted), ch, !sentMidi};
+        } else {
+            const int shifted = held.note >= 0 ? static_cast<int>(held.note)
+                                               : std::clamp(midiNote + hardwarePanel_.octaveShift() * 12, 0, 127);
+            const auto ch = held.note >= 0
+                                ? held.channel
+                                : static_cast<std::uint8_t>(hardwarePanel_.activeMidiChannel(link->state(), rev) & 0x0F);
+            const bool usedUsb = held.note >= 0 ? held.usedUsb : midiOut_.deviceIdentifier().isEmpty();
+            held = {};
+            liveMidi_.noteEvent(shifted, false, 64, false);
+            if (usedUsb) {
+                synth_.playNote(static_cast<std::uint8_t>(shifted), false);
+            } else {
+                const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0x80 | ch), static_cast<std::uint8_t>(shifted), 64};
+                if (!midiOut_.sendNow(msg))
+                    synth_.playNote(static_cast<std::uint8_t>(shifted), false);
+            }
+        }
+        return true;
+    }
+    return false;
+}
 
 void G2EditorProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
     if (source == &synth_) {
         using Kind = g2ui::SynthSync::Kind;
+        if (synth_.kind() != lastSynthKind_) {
+            usbNotes_.releaseAll([this](std::uint8_t note, bool on) { synth_.playNote(note, on); });
+            releaseHardwareKeys();
+            hardwarePanel_.reset();
+            liveMidi_.clear();
+            lastSynthKind_ = synth_.kind();
+        }
         if (emulated_ != nullptr && synth_.kind() != Kind::Emulated) { // the editor left the emulated G2
 #if G2FRESH_EMULATOR
             captureFlash();
@@ -695,6 +909,7 @@ void G2EditorProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
             setEmulated(nullptr);
             refreshState();
         }
+        updateUsbNoteBridge();
         // The G2's system settings, once it is up: only what the user asked for, or a factory G2's.
         if (synth_.kind() == Kind::Emulated && synth_.ready() && !emulatedLocal_) {
             emulatedLocal_ = true;
@@ -763,9 +978,20 @@ bool G2EditorProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 
 void G2EditorProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    const bool usbNoteBridge = usbNoteBridgeActive_.load(std::memory_order_relaxed);
     for (const auto meta : midi) {
         const auto m = meta.getMessage();
-        liveMidi_.processRaw(m.getRawData(), static_cast<std::size_t>(m.getRawDataSize()));
+        const auto* raw = m.getRawData();
+        const auto sz = static_cast<std::size_t>(m.getRawDataSize());
+        liveMidi_.processRaw(raw, sz);
+        if (usbNoteBridge && g2ui::UsbNoteTracker::isRelevant(raw, sz)) {
+            const auto scope = usbMidiFifo_.write(1);
+            if (scope.blockSize1 > 0) {
+                auto& dst = usbMidiRing_[static_cast<std::size_t>(scope.startIndex1)];
+                dst.size = static_cast<std::uint8_t>(std::min<std::size_t>(sz, 3));
+                std::copy(raw, raw + dst.size, dst.data.begin());
+            }
+        }
     }
     midiOut_.process(midi); // the track's MIDI to the G2's MIDI IN
 #if G2FRESH_EMULATOR

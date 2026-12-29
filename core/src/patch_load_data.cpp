@@ -15,7 +15,7 @@ struct Row {
 // {cyclesA, cyclesB, zpMem, unused5, xMemA, yMemA, pMemA, xMemB, yMemB, pMemB, dynRam, qMem, rMem}
 constexpr Row kRows[] = {
     {1, {0, 12, 6, 0, 0, 0, 12, 0, 0, 0, 71, 0, 0}}, // Keyboard _kKeyboardModuleSize
-    {2, {0, 38, 3, 0, 0, 0, 0, 0, 0, 38, 253, 0, 0}}, // WaveFold _kG2X_WaveFoldSize
+    {2, {0, 49, 3, 0, 0, 0, 0, 0, 0, 49, 253, 0, 0}}, // WaveFold _kG2X_WaveFoldSize
     {3, {19, 0, 0, 0, 1, 0, 21, 0, 0, 0, 167, 0, 0}}, // 4-Out _kOut4ModuleSize
     {4, {15, 0, 0, 0, 1, 1, 17, 0, 0, 0, 167, 0, 0}}, // 2-Out _kOut2ModuleSize
     {5, {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 71, 0, 0}}, // Invert _kInvertModuleSize
@@ -23,13 +23,13 @@ constexpr Row kRows[] = {
     {7, {6, 0, 1, 0, 11, 0, 7, 0, 0, 0, 423, 0, 0}}, // OscB _kOscB2ModuleSize
     {8, {6, 0, 1, 0, 10, 0, 7, 0, 0, 0, 391, 0, 0}}, // OscShpB _kOscC2ModuleSize
     {9, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 327, 0, 0}}, // OscC _kOscD2ModuleSize
-    {10, {0, 20, 2, 0, 0, 0, 0, 0, 0, 20, 221, 0, 0}}, // LPG _kG2X_LPGSize
-    {11, {0, 4, 1, 0, 0, 0, 0, 0, 0, 4, 189, 0, 0}}, // Z1Delay _kG2X_Z1DelaySize
+    {10, {0, 25, 2, 0, 0, 0, 0, 0, 0, 25, 221, 0, 0}}, // LPG _kG2X_LPGSize
+    {11, {0, 6, 1, 0, 0, 0, 0, 0, 0, 6, 189, 0, 0}}, // Z1Delay _kG2X_Z1DelaySize
     {12, {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 199, 0, 0}}, // Reverb _kFxReverbModuleSize
     {13, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 327, 0, 0}}, // OscString _kOscKarplusModuleSize
-    {14, {0, 17, 2, 0, 0, 0, 0, 0, 0, 17, 221, 0, 0}}, // TanhDrive _kG2X_TanhDriveSize
+    {14, {0, 18, 2, 0, 0, 0, 0, 0, 0, 18, 221, 0, 0}}, // TanhDrive _kG2X_TanhDriveSize
     {15, {12, 0, 2, 59, 1, 1, 1, 1, 1, 1, 133, 0, 0}}, // Sw8-1 _kSwitch8_1ModuleSize
-    {16, {0, 9, 1, 0, 0, 0, 0, 0, 0, 9, 221, 0, 0}}, // RectMix _kG2X_RectMixSize
+    {16, {0, 10, 1, 0, 0, 0, 0, 0, 0, 10, 221, 0, 0}}, // RectMix _kG2X_RectMixSize
     {17, {12, 0, 2, 0, 1, 1, 1, 1, 1, 1, 103, 0, 0}}, // ValSw1-2 _kMux1_2ModuleSize
     {18, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 167, 0, 0}}, // X-Fade _kMixSModuleSize
     {19, {12, 0, 1, 0, 1, 1, 1, 1, 1, 1, 231, 0, 0}}, // Mix4-1B _kMix4_1aModuleSize
@@ -49,9 +49,9 @@ constexpr Row kRows[] = {
     {33, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 327, 0, 0}}, // Eq3band _kFltEqLoMidHiModuleSize
     {34, {0, 53, 1, 0, 0, 0, 0, 0, 0, 0, 199, 0, 0}}, // ShpExp _kShapeModuleSize
     {36, {12, 0, 2, 10, 1, 1, 1, 1, 1, 1, 108, 0, 0}}, // SwOnOffM _kSwitch1_1ModuleSize
-    {37, {0, 17, 4, 0, 0, 0, 0, 0, 0, 17, 221, 0, 0}}, // BitCrush _kG2X_BitCrushSize
+    {37, {0, 18, 4, 0, 0, 0, 0, 0, 0, 18, 221, 0, 0}}, // BitCrush _kG2X_BitCrushSize
     {38, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 167, 0, 0}}, // Pulse _kLogicPulseModuleSize
-    {39, {0, 19, 1, 0, 0, 0, 0, 0, 0, 19, 189, 0, 0}}, // MathOps _kG2X_MathOpsSize
+    {39, {0, 25, 1, 0, 0, 0, 0, 0, 0, 25, 189, 0, 0}}, // MathOps _kG2X_MathOpsSize
     {40, {12, 0, 1, 0, 1, 1, 1, 1, 1, 1, 391, 0, 0}}, // Mix8-1B _kMix8_1bModuleSize
     {41, {12, 0, 2, 0, 1, 1, 1, 1, 1, 1, 135, 0, 0}}, // EnvH _kEnvHModuleSize
     {42, {0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 167, 0, 0}}, // Delay _kLogicDelayModuleSize
@@ -76,22 +76,22 @@ constexpr Row kRows[] = {
     {62, {25, 25, 1, 0, 0, 0, 0, 0, 0, 0, 231, 0, 0}}, // Overdrive _kDistbModuleSize
     {63, {1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 199, 0, 0}}, // Scratch _kPitchShuttleModuleSize
     {64, {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 71, 0, 0}}, // Gate _kGateModuleSize
-    {65, {0, 33, 6, 0, 0, 0, 0, 0, 0, 33, 221, 0, 0}}, // Turing _kG2X_TuringSize
+    {65, {0, 106, 13, 0, 0, 0, 0, 0, 0, 106, 221, 0, 0}}, // Turing _kG2X_TuringSize
     {66, {12, 0, 1, 0, 1, 1, 1, 1, 1, 1, 231, 0, 0}}, // Mix2-1B _kMix2_1ModuleSize
-    {67, {0, 30, 4, 0, 0, 0, 0, 0, 0, 30, 253, 0, 0}}, // Maths _kG2X_MathsSize
+    {67, {0, 32, 4, 0, 0, 0, 0, 0, 0, 32, 253, 0, 0}}, // Maths _kG2X_MathsSize
     {68, {0, 0, 4, 0, 1, 1, 1, 1, 1, 1, 231, 0, 0}}, // ClkGen _kClkGenModuleSize
     {69, {0, 19, 1, 0, 0, 0, 0, 0, 0, 0, 103, 0, 0}}, // ClkDiv _kClkdivModuleSize
-    {70, {0, 21, 6, 0, 0, 0, 0, 0, 0, 21, 253, 0, 0}}, // Euclidean _kG2X_EuclideanSize
+    {70, {0, 33, 6, 0, 0, 0, 0, 0, 0, 33, 253, 0, 0}}, // Euclidean _kG2X_EuclideanSize
     {71, {18, 0, 1, 0, 3, 2, 18, 0, 0, 0, 135, 0, 0}}, // EnvFollow _kEnvFol2ModuleSize
     {72, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 103, 0, 0}}, // NoteScaler _kScale3ModuleSize
-    {73, {0, 43, 5, 0, 0, 0, 0, 0, 0, 43, 253, 0, 0}}, // Supersaw _kG2X_SupersawSize
+    {73, {0, 44, 5, 0, 0, 0, 0, 0, 0, 44, 253, 0, 0}}, // Supersaw _kG2X_SupersawSize
     {74, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 167, 0, 0}}, // WaveWrap _kWraperModuleSize
     {75, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 135, 0, 0}}, // NoteQuant _kNoteqModuleSize
     {76, {12, 0, 2, 10, 1, 1, 1, 1, 1, 1, 108, 0, 0}}, // SwOnOffT _kOnOffModuleSize
-    {77, {0, 44, 6, 0, 0, 0, 0, 0, 0, 44, 253, 0, 0}}, // Diode303 _kG2X_Diode303Size
+    {77, {0, 52, 6, 0, 0, 0, 0, 0, 0, 52, 253, 0, 0}}, // Diode303 _kG2X_Diode303Size
     {78, {12, 0, 9, 59, 1, 1, 1, 1, 1, 1, 133, 0, 0}}, // Sw1-8 _kSwitch1_8ModuleSize
     {79, {12, 0, 2, 31, 1, 1, 1, 1, 1, 1, 119, 0, 0}}, // Sw4-1 _kSwitch4_1ModuleSize
-    {80, {0, 27, 4, 0, 0, 0, 0, 0, 0, 27, 221, 0, 0}}, // SubOct _kG2X_SubOctSize
+    {80, {0, 30, 4, 0, 0, 0, 0, 0, 0, 30, 221, 0, 0}}, // SubOct _kG2X_SubOctSize
     {81, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 135, 0, 0}}, // LevAmp _kAmpModuleSize
     {82, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 135, 0, 0}}, // Rect _kDiodModuleSize
     {83, {0, 18, 1, 0, 0, 0, 0, 3, 1, 19, 135, 0, 0}}, // ShpStatic _kVeldynModuleSize
@@ -104,7 +104,7 @@ constexpr Row kRows[] = {
     {90, {12, 0, 3, 17, 1, 1, 1, 1, 1, 1, 112, 0, 0}}, // Sw1-2 _kSwitch1_2ModuleSize
     {91, {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 71, 0, 0}}, // FlipFlop _kFlipFlopModuleSize
     {92, {34, 40, 1, 0, 6, 4, 34, 4, 4, 41, 263, 0, 0}}, // FltClassic _kFilterHModuleSize
-    {93, {0, 28, 7, 0, 0, 0, 0, 0, 0, 28, 253, 0, 0}}, // CombDamp _kG2X_CombDampSize
+    {93, {0, 35, 7, 0, 0, 0, 0, 0, 0, 35, 253, 0, 0}}, // CombDamp _kG2X_CombDampSize
     {94, {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 167, 1, 0}}, // StChorus _kUnisonModuleSize
     {95, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 135, 0, 0}}, // Gain _kToolbarModuleSize
     {96, {2, 0, 1, 0, 4, 0, 3, 0, 0, 0, 231, 0, 0}}, // OscD _kOscF2ModuleSize

@@ -200,7 +200,8 @@ def generate():
             f"{span('Inputs', 'inputs')}, {span('Outputs', 'outputs')}, "
             f"{span('Params', 'params')}, {span('Modes', 'modes')}, {cstr(descriptions.get(m['shortName']) if m['kind'] == 'module' else None)}, "
             f"{m['toolbarSlot'] if m.get('toolbarSlot') is not None else 255}, "
-            f"{('kLabels' + str(t)) if t in labels else '{}'}, {span('EditOrder', 'editOrder')}, {contexts_bits(fl)}, {'true' if fl.get('keepIfUnused') else 'false'}}},")
+            f"{('kLabels' + str(t)) if t in labels else '{}'}, {span('EditOrder', 'editOrder')}, {contexts_bits(fl)}, "
+            f"{'true' if fl.get('keepIfUnused') else 'false'}, {m.get('minFirmware', 140)}}},")
     lines += ["};", "", "const CategoryDef kCategories[] = {"]
     for c in mdb["categories"]:
         r, g, b = c["color"]

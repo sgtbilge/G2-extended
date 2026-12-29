@@ -7,6 +7,9 @@
 
 #include <juce_core/juce_core.h>
 
+#include <cstdint>
+#include <span>
+
 namespace g2ui {
 
 class MidiOutputTarget {
@@ -22,6 +25,13 @@ public:
     // 0: channels as played; 1..16: every channel message to this channel.
     virtual int channel() const = 0;
     virtual void setChannel(int channel) = 0;
+    // Sends a short MIDI message immediately from the message thread (e.g. Live keyboard & wheels).
+    // Returns true if a hardware MIDI output port is open and the message was sent.
+    virtual bool sendNow(std::span<const std::uint8_t> bytes)
+    {
+        juce::ignoreUnused(bytes);
+        return false;
+    }
 };
 
 } // namespace g2ui

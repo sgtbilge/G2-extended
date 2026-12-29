@@ -111,6 +111,8 @@ public:
     // Changes the performance's header (slot settings, master clock, ...).
     // Not part of the undo history (the original has none for it).
     void editPerformance(const std::function<void(g2::file::PerfHeader&)>& edit);
+    // Changes performance-level global knob assignments (not in the per-slot undo history).
+    void editGlobalKnobs(const std::function<void(g2::Performance&)>& edit);
     // The performance's name (a .prf2 has none: from the file name, or the
     // synth's), at most 16 G2 characters.
     juce::String performanceName() const { return perfName_; }

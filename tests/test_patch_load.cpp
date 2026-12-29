@@ -135,8 +135,8 @@ TEST_CASE("module figures: table lookup and uprate folding")
     CHECK(up.xMemB + up.yMemB + up.pMemB == 0);
     CHECK(up.dynRam == 263);
     CHECK(moduleCost(92, false) == *s);
-    CHECK(moduleSpec(2) == nullptr);      // no such type
-    CHECK(moduleCost(2, false) == ResourceSpec{});
+    CHECK(moduleSpec(250) == nullptr);    // no such type (id 2 is G2X+ WaveFold)
+    CHECK(moduleCost(250, false) == ResourceSpec{});
     REQUIRE(moduleSpec(126));             // Name bar: _kNameModuleSize
     CHECK(moduleSpec(126)->dynRam == 71);
     // Morph's table sets byte +5, which the editor never sums.
@@ -187,7 +187,7 @@ TEST_CASE("the editor's dynamic-RAM checks")
     CHECK(canAddModule(p, Location::Va, 92));
     CHECK(canAddModule(p, Location::Fx, 92));
     CHECK_FALSE(canAddModule(p, Location::Settings, 92));
-    CHECK_FALSE(canAddModule(p, Location::Va, 2)); // unknown type
+    CHECK_FALSE(canAddModule(p, Location::Va, 250)); // unknown type (id 2 is G2X+ WaveFold)
     CHECK(canAddCable(p));
 
     // 127 modules is the most an area holds.

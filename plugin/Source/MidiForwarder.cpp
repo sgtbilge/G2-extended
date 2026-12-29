@@ -85,6 +85,8 @@ void MidiForwarder::setDevice(const juce::String& identifier)
         const juce::ScopedLock lock(outputLock_);
         output_ = std::move(next);
     }
+    if (active_)
+        notify();
     deviceId_ = active_ ? identifier : juce::String();
     deviceName_ = name;
     if (onChange)
@@ -96,6 +98,22 @@ void MidiForwarder::setChannel(int channel)
     channel_ = juce::jlimit(0, 16, channel);
     if (onChange)
         onChange();
+}
+
+bool MidiForwarder::sendNow(std::span<const std::uint8_t> bytes)
+{
+    if (!active_.load(std::memory_order_relaxed) || bytes.empty() || bytes.size() > 3)
+        return false;
+    std::array<std::uint8_t, 3> data{};
+    std::copy(bytes.begin(), bytes.end(), data.begin());
+    const int channel = channel_.load(std::memory_order_relaxed);
+    if (channel > 0 && data[0] >= 0x80 && data[0] < 0xF0)
+        data[0] = static_cast<std::uint8_t>((data[0] & 0xF0) | (channel - 1));
+    const juce::ScopedLock lock(outputLock_);
+    if (output_ == nullptr)
+        return false;
+    output_->sendMessageNow(juce::MidiMessage(data.data(), static_cast<int>(bytes.size())));
+    return true;
 }
 
 void MidiForwarder::restore(const juce::String& identifier, const juce::String& name, int channel)

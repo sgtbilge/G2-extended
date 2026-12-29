@@ -318,6 +318,21 @@ void BridgeServer::execute(Editor& c, Reader& r)
             l.playNote(note, on);
         break;
     }
+    case Op::DeleteFromFlash: {
+        const auto type = r.u8(), bank = r.u8(), prog = r.u8();
+        if (!r.failed())
+            l.deleteFromFlash(type, bank, prog);
+        break;
+    }
+    case Op::DeleteFlashBank: {
+        const auto type = r.u8(), bank = r.u8();
+        if (!r.failed())
+            l.deleteFlashBank(type, bank);
+        break;
+    }
+    case Op::DumpOne:
+        l.dumpOne();
+        break;
     case Op::Edit: {
         const int slot = r.u8();
         const auto bytes = r.bytes();
@@ -470,11 +485,13 @@ void BridgeServer::error(u8 code) { broadcast(eventMessage(EventKind::Error, kSl
 
 void BridgeServer::flashResult(const FlashResult& r)
 {
-    if (storeOrigins_.empty())
+    const Molecule m = r;
+    if (storeOrigins_.empty()) {
+        broadcast(eventMessage(EventKind::FlashResult, kSlotSynth, 0, &m));
         return;
+    }
     const auto id = storeOrigins_.front();
     storeOrigins_.pop_front();
-    const Molecule m = r;
     for (auto& c : clients_)
         if (c->id == id && c->hello)
             send(*c, eventMessage(EventKind::FlashResult, kSlotSynth, 0, &m));

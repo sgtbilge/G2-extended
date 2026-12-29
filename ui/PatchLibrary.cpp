@@ -5,10 +5,15 @@
 #include "Skin.h"
 #include "Theme.h"
 
+#include "g2/edit.hpp"
+#include "g2/firmware.hpp"
 #include "g2/library.hpp"
 #include "g2/module_db.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <map>
+#include <set>
 
 namespace g2ui {
 namespace {
@@ -24,6 +29,9 @@ const juce::Colour kFaintText{0xff7d828c};
 const juce::Colour kStar{0xffffc94a};
 const juce::Colour kPlaying{0xff6fd06f};
 const juce::Colour kAmber{0xffffb347};
+const juce::Colour kCyan{0xff67c7e8};
+const juce::Colour kRose{0xffe87a90};
+const juce::Colour kSidebarBg{0xff1b1d22};
 const juce::Colour kProblem{0xffff8a7a};
 
 const char* const kFoldersKey = "libraryFolders";
@@ -381,6 +389,1167 @@ public:
     }
 };
 
+// Compact segmented pill toggle (replaces dropdowns for small fixed option sets like All | Patches | Perfs).
+class SegmentedBar : public juce::Component, public juce::SettableTooltipClient {
+public:
+    std::function<void(int)> onChange;
+
+    explicit SegmentedBar(juce::StringArray labels) : labels_(std::move(labels))
+    {
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+
+    int selected() const { return selected_; }
+    void setSelected(int idx)
+    {
+        const int clamped = juce::jlimit(0, juce::jmax(0, labels_.size() - 1), idx);
+        if (selected_ != clamped) {
+            selected_ = clamped;
+            repaint();
+        }
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff181a1f));
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(juce::Colour(0xff3a3d44));
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+        const int n = labels_.size();
+        if (n <= 0)
+            return;
+        const float segW = b.getWidth() / static_cast<float>(n);
+        g.setFont(theme::font());
+        for (int i = 0; i < n; ++i) {
+            const auto seg = juce::Rectangle<float>(b.getX() + static_cast<float>(i) * segW, b.getY(), segW, b.getHeight());
+            if (i == selected_) {
+                g.setColour(kSelection);
+                g.fillRoundedRectangle(seg.reduced(1.5f), 4.0f);
+            } else if (i == hovered_) {
+                g.setColour(juce::Colour(0x28ffffff));
+                g.fillRoundedRectangle(seg.reduced(1.5f), 4.0f);
+            }
+            if (i > 0 && i != selected_ && i - 1 != selected_) {
+                g.setColour(juce::Colour(0xff32353d));
+                g.drawLine(seg.getX(), seg.getY() + 5.0f, seg.getX(), seg.getBottom() - 5.0f, 1.0f);
+            }
+            g.setColour(i == selected_ ? juce::Colours::white : kDimText);
+            g.drawFittedText(labels_[i], seg.toNearestInt().reduced(4, 0), juce::Justification::centred, 1);
+        }
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override { setHover(indexAt(e.x)); }
+    void mouseExit(const juce::MouseEvent&) override { setHover(-1); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const int i = indexAt(e.x);
+        if (i >= 0 && i != selected_) {
+            selected_ = i;
+            repaint();
+            if (onChange)
+                onChange(selected_);
+        }
+    }
+
+private:
+    int indexAt(int x) const
+    {
+        if (labels_.isEmpty() || getWidth() <= 0)
+            return -1;
+        return juce::jlimit(0, labels_.size() - 1, x * labels_.size() / getWidth());
+    }
+    void setHover(int h)
+    {
+        if (hovered_ != h) {
+            hovered_ = h;
+            repaint();
+        }
+    }
+
+    juce::StringArray labels_;
+    int selected_ = 0;
+    int hovered_ = -1;
+};
+
+// Direct 1-click Slot A / B / C / D strip (replaces the "Open in Slot" dropdown menu).
+class SlotStrip : public juce::Component, public juce::SettableTooltipClient {
+public:
+    std::function<void(int)> onSlot;
+
+    SlotStrip() { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+
+    void setSlotsEnabled(bool enabled, const juce::String& tip)
+    {
+        if (slotsEnabled_ != enabled) {
+            slotsEnabled_ = enabled;
+            repaint();
+        }
+        setTooltip(tip);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat();
+        g.setColour(slotsEnabled_ ? kDimText : kFaintText.withAlpha(0.45f));
+        g.setFont(theme::font());
+        const auto lbl = b.removeFromLeft(36.0f);
+        g.drawText("Slot:", lbl.toNearestInt(), juce::Justification::centredRight, false);
+        b.removeFromLeft(4.0f);
+        slotsRect_ = b;
+
+        g.setColour(juce::Colour(0xff181a1f));
+        g.fillRoundedRectangle(b, 5.0f);
+        g.setColour(juce::Colour(slotsEnabled_ ? 0xff3a3d44 : 0xff2b2d33));
+        g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+
+        const float segW = b.getWidth() * 0.25f;
+        g.setFont(theme::font(true));
+        for (int s = 0; s < 4; ++s) {
+            const auto seg = juce::Rectangle<float>(b.getX() + static_cast<float>(s) * segW, b.getY(), segW, b.getHeight());
+            if (slotsEnabled_ && hovered_ == s) {
+                g.setColour(kSelection);
+                g.fillRoundedRectangle(seg.reduced(1.5f), 3.5f);
+            }
+            if (s > 0) {
+                g.setColour(juce::Colour(0xff32353d));
+                g.drawLine(seg.getX(), seg.getY() + 4.0f, seg.getX(), seg.getBottom() - 4.0f, 1.0f);
+            }
+            g.setColour(!slotsEnabled_ ? kFaintText.withAlpha(0.35f)
+                        : hovered_ == s ? juce::Colours::white
+                                        : juce::Colour(0xffd6dae2));
+            g.drawText(slotLetter(s), seg.toNearestInt(), juce::Justification::centred, false);
+        }
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override { setHover(slotAt(e.position)); }
+    void mouseExit(const juce::MouseEvent&) override { setHover(-1); }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!slotsEnabled_)
+            return;
+        const int s = slotAt(e.position);
+        if (s >= 0 && onSlot)
+            onSlot(s);
+    }
+
+private:
+    int slotAt(juce::Point<float> p) const
+    {
+        if (!slotsRect_.contains(p) || slotsRect_.getWidth() <= 0.0f)
+            return -1;
+        return juce::jlimit(0, 3, static_cast<int>((p.x - slotsRect_.getX()) / (slotsRect_.getWidth() * 0.25f)));
+    }
+    void setHover(int h)
+    {
+        if (hovered_ != h) {
+            hovered_ = h;
+            repaint();
+        }
+    }
+
+    juce::Rectangle<float> slotsRect_;
+    bool slotsEnabled_ = false;
+    int hovered_ = -1;
+};
+
+// Scrollable left facet sidebar: Smart Views, clickable Folders/Banks (+ Add), clickable Categories with counts,
+// and 1-click Firmware / Expressive / DSP filter pills. Eliminates all filter & folder dropdown menus.
+class FacetSidebar : public juce::Component {
+public:
+    enum class ActionKind {
+        AllFiles, Starred, Recent, Unreadable,
+        AddFolder, Folder, AllCategories, Category,
+        ToggleV200, TogglePolyAt, ToggleRelVel, ToggleAudioIn, ToggleFits4,
+        ResetFilters
+    };
+
+    struct Callbacks {
+        std::function<void()> onAllFiles;
+        std::function<void()> onToggleStarred;
+        std::function<void()> onToggleRecent;
+        std::function<void()> onToggleUnreadable;
+        std::function<void()> onAddFolder;
+        std::function<void(const std::string& prefix)> onSelectFolder;
+        std::function<void(const juce::String& rootPath)> onFolderContextMenu;
+        std::function<void(int cat)> onSelectCategory;
+        std::function<void(ActionKind)> onToggleFilter;
+        std::function<void()> onResetFilters;
+    };
+
+    explicit FacetSidebar(Callbacks cb) : cb_(std::move(cb))
+    {
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+
+    void rebuild(const PatchLibraryModel& model, const juce::StringArray& rootFolders, int width)
+    {
+        rows_.clear();
+        pills_.clear();
+        const int w = juce::jmax(160, width);
+        int y = 8;
+
+        auto addHeader = [&](const juce::String& title, bool withAdd = false) {
+            Row r;
+            r.isHeader = true;
+            r.label = title;
+            r.bounds = {8, y, w - 16, 20};
+            if (withAdd) {
+                r.action = ActionKind::AddFolder;
+                r.addBounds = {w - 50, y + 1, 42, 18};
+            }
+            rows_.push_back(std::move(r));
+            y += 22;
+        };
+        auto addRow = [&](ActionKind act, const juce::String& label, int count, bool active,
+                          juce::Colour accent, int indent = 0, std::string payload = {},
+                          int catId = -1, juce::String rootPath = {}, bool starGlyph = false) {
+            Row r;
+            r.action = act;
+            r.label = label;
+            r.count = count;
+            r.active = active;
+            r.accent = accent;
+            r.indent = indent;
+            r.payload = std::move(payload);
+            r.catId = catId;
+            r.rootPath = std::move(rootPath);
+            r.starGlyph = starGlyph;
+            r.bounds = {6, y, w - 12, 23};
+            rows_.push_back(std::move(r));
+            y += 24;
+        };
+
+        const auto& q = model.query;
+        // 1. LIBRARY smart views
+        addHeader("LIBRARY");
+        const bool isAll = !q.favourites && !q.recent && !q.unreadable && q.folderPrefix.empty();
+        addRow(ActionKind::AllFiles, "All Files", model.readableCount(), isAll, kSelection);
+        addRow(ActionKind::Starred, "Starred", model.starredCount(), q.favourites, kStar, 0, {}, -1, {}, true);
+        addRow(ActionKind::Recent, "Recent", model.recentCount(), q.recent, kSelection);
+        const int unreadable = static_cast<int>(model.index.unreadableCount());
+        if (unreadable > 0 || q.unreadable)
+            addRow(ActionKind::Unreadable, "Unreadable", unreadable, q.unreadable, kProblem);
+
+        y += 8;
+        // 2. FOLDERS / BANKS (direct 1-click navigation + "+ Add" button on header)
+        addHeader("FOLDERS", true);
+        const auto facets = model.folderFacets();
+        // Map leaf folder name -> full root path for right-click reveal/remove on root folders
+        std::map<std::string, juce::String> rootPathByName;
+        for (const auto& rf : rootFolders) {
+            const juce::File f(rf);
+            rootPathByName[f.getFileName().toStdString()] = rf;
+        }
+        std::set<std::string> seenRoots;
+        for (const auto& ff : facets) {
+            if (ff.depth == 0)
+                seenRoots.insert(ff.prefix);
+            const bool active = !q.folderPrefix.empty() && q.folderPrefix == ff.prefix;
+            juce::String rootPath;
+            if (ff.depth == 0) {
+                if (const auto it = rootPathByName.find(ff.prefix); it != rootPathByName.end())
+                    rootPath = it->second;
+            }
+            addRow(ActionKind::Folder, text(ff.label), ff.count, active, kSelection,
+                   ff.depth == 0 ? 0 : 12, ff.prefix, -1, rootPath);
+        }
+        // Also list any configured root folders that currently have 0 indexed files (so the user can still see/remove them!)
+        for (const auto& rf : rootFolders) {
+            const juce::File f(rf);
+            const std::string leaf = f.getFileName().toStdString();
+            if (seenRoots.count(leaf) == 0) {
+                addRow(ActionKind::Folder, f.getFileName() + (f.isDirectory() ? "" : " (missing)"),
+                       0, q.folderPrefix == leaf, kSelection, 0, leaf, -1, rf);
+            }
+        }
+
+        y += 8;
+        // 3. FILTERS (1-click pill toggles: v2.00 Mods, PolyAT, RelVel, Audio In, 4-DSP)
+        addHeader("FILTERS");
+        const int pillGap = 5;
+        const int halfW = (w - 16 - pillGap) / 2;
+        auto addPill = [&](int col, ActionKind act, const juce::String& label, bool active, juce::Colour accent) {
+            Pill p;
+            p.action = act;
+            p.label = label;
+            p.active = active;
+            p.accent = accent;
+            p.bounds = {8 + col * (halfW + pillGap), y, halfW, 22};
+            pills_.push_back(std::move(p));
+        };
+        addPill(0, ActionKind::ToggleV200, "v2.00 Mods", q.customFirmwareOnly, kAmber);
+        addPill(1, ActionKind::TogglePolyAt, "PolyAT", q.polyAtOnly, kCyan);
+        y += 27;
+        addPill(0, ActionKind::ToggleRelVel, "RelVel", q.relVelOnly, kRose);
+        addPill(1, ActionKind::ToggleAudioIn, "Audio In", q.audioIn, kSelection);
+        y += 27;
+        addPill(0, ActionKind::ToggleFits4, "Fits 4-DSP", q.fitsUnexpanded, kPlaying);
+        if (model.hasActiveFilters())
+            addPill(1, ActionKind::ResetFilters, "Reset All", false, kProblem);
+        y += 28;
+
+        y += 4;
+        // 4. CATEGORIES (clickable list with live counts; replaces the 17-item Category ComboBox!)
+        addHeader("CATEGORIES");
+        addRow(ActionKind::AllCategories, "All Categories", -1, q.category < 0, kSelection);
+        for (const auto& cf : model.categoryFacets())
+            addRow(ActionKind::Category, text(cf.name), cf.count, q.category == cf.category, kSelection, 0, {}, cf.category);
+
+        y += 10;
+        setSize(w, y);
+        repaint();
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(kSidebarBg);
+        const auto headerFont = juce::Font(juce::FontOptions(10.5f, juce::Font::bold));
+        const auto rowFont = theme::font();
+        const auto countFont = juce::Font(juce::FontOptions(11.0f, juce::Font::plain));
+
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            const auto& r = rows_[i];
+            if (r.isHeader) {
+                g.setColour(kFaintText);
+                g.setFont(headerFont);
+                g.drawText(r.label, r.bounds, juce::Justification::centredLeft, false);
+                if (!r.addBounds.isEmpty()) {
+                    const bool hot = hoveredAdd_;
+                    g.setColour(hot ? kSelection : juce::Colour(0xff2c2f37));
+                    g.fillRoundedRectangle(r.addBounds.toFloat(), 4.0f);
+                    g.setColour(hot ? juce::Colours::white : kDimText);
+                    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+                    g.drawText("+ Add", r.addBounds, juce::Justification::centred, false);
+                }
+                continue;
+            }
+            const bool hot = hoveredRow_ == static_cast<int>(i);
+            if (r.active) {
+                g.setColour(r.accent.withAlpha(0.26f));
+                g.fillRoundedRectangle(r.bounds.toFloat(), 4.5f);
+                g.setColour(r.accent);
+                g.fillRoundedRectangle(juce::Rectangle<float>(static_cast<float>(r.bounds.getX()),
+                                                              static_cast<float>(r.bounds.getY() + 3), 2.5f,
+                                                              static_cast<float>(r.bounds.getHeight() - 6)), 1.2f);
+            } else if (hot) {
+                g.setColour(juce::Colour(0x18ffffff));
+                g.fillRoundedRectangle(r.bounds.toFloat(), 4.5f);
+            }
+            auto textR = r.bounds.reduced(8, 0).withTrimmedLeft(r.indent);
+            if (r.count >= 0) {
+                const auto cntText = juce::String(r.count);
+                const int cw = juce::GlyphArrangement::getStringWidthInt(countFont, cntText) + 8;
+                g.setColour(r.active ? juce::Colours::white.withAlpha(0.85f) : kFaintText);
+                g.setFont(countFont);
+                g.drawText(cntText, textR.removeFromRight(cw), juce::Justification::centredRight, false);
+            }
+            if (r.starGlyph) {
+                const auto c = textR.removeFromLeft(14).toFloat().getCentre();
+                juce::Path star;
+                star.addStar(c, 5, 2.3f, 5.2f);
+                g.setColour(r.active ? kStar : kStar.withAlpha(0.75f));
+                g.fillPath(star);
+                textR.removeFromLeft(3);
+            }
+            g.setColour(r.active ? juce::Colours::white
+                        : r.indent > 0 ? kDimText
+                                       : juce::Colour(0xffd2d6de));
+            g.setFont(r.active ? theme::font(true) : rowFont);
+            g.drawText(r.label, textR, juce::Justification::centredLeft, true);
+        }
+
+        const auto pillFont = juce::Font(juce::FontOptions(11.0f, juce::Font::bold));
+        g.setFont(pillFont);
+        for (std::size_t i = 0; i < pills_.size(); ++i) {
+            const auto& p = pills_[i];
+            const bool hot = hoveredPill_ == static_cast<int>(i);
+            const auto pf = p.bounds.toFloat();
+            if (p.active) {
+                g.setColour(p.accent.withAlpha(0.28f));
+                g.fillRoundedRectangle(pf, 5.0f);
+                g.setColour(p.accent);
+                g.drawRoundedRectangle(pf.reduced(0.5f), 5.0f, 1.1f);
+                g.setColour(juce::Colours::white);
+            } else {
+                g.setColour(hot ? juce::Colour(0xff30343e) : juce::Colour(0xff252830));
+                g.fillRoundedRectangle(pf, 5.0f);
+                g.setColour(p.action == ActionKind::ResetFilters ? kProblem.withAlpha(0.65f) : juce::Colour(0xff393d47));
+                g.drawRoundedRectangle(pf.reduced(0.5f), 5.0f, 0.9f);
+                g.setColour(p.action == ActionKind::ResetFilters ? kProblem : (hot ? juce::Colours::white : kDimText));
+            }
+            g.drawFittedText(p.label, p.bounds.reduced(4, 0), juce::Justification::centred, 1);
+        }
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override { updateHover(e.getPosition()); }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        if (hoveredRow_ != -1 || hoveredPill_ != -1 || hoveredAdd_) {
+            hoveredRow_ = -1;
+            hoveredPill_ = -1;
+            hoveredAdd_ = false;
+            repaint();
+        }
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const auto pos = e.getPosition();
+        for (const auto& r : rows_) {
+            if (r.isHeader) {
+                if (!r.addBounds.isEmpty() && r.addBounds.contains(pos) && cb_.onAddFolder) {
+                    cb_.onAddFolder();
+                    return;
+                }
+                continue;
+            }
+            if (r.bounds.contains(pos)) {
+                if (e.mods.isPopupMenu()) {
+                    if (r.action == ActionKind::Folder && r.rootPath.isNotEmpty() && cb_.onFolderContextMenu)
+                        cb_.onFolderContextMenu(r.rootPath);
+                    return;
+                }
+                switch (r.action) {
+                case ActionKind::AllFiles:      if (cb_.onAllFiles) cb_.onAllFiles(); break;
+                case ActionKind::Starred:       if (cb_.onToggleStarred) cb_.onToggleStarred(); break;
+                case ActionKind::Recent:        if (cb_.onToggleRecent) cb_.onToggleRecent(); break;
+                case ActionKind::Unreadable:    if (cb_.onToggleUnreadable) cb_.onToggleUnreadable(); break;
+                case ActionKind::Folder:        if (cb_.onSelectFolder) cb_.onSelectFolder(r.payload); break;
+                case ActionKind::AllCategories: if (cb_.onSelectCategory) cb_.onSelectCategory(-1); break;
+                case ActionKind::Category:      if (cb_.onSelectCategory) cb_.onSelectCategory(r.catId); break;
+                case ActionKind::AddFolder:
+                case ActionKind::ToggleV200:
+                case ActionKind::TogglePolyAt:
+                case ActionKind::ToggleRelVel:
+                case ActionKind::ToggleAudioIn:
+                case ActionKind::ToggleFits4:
+                case ActionKind::ResetFilters: break;
+                }
+                return;
+            }
+        }
+        for (const auto& p : pills_) {
+            if (p.bounds.contains(pos)) {
+                if (p.action == ActionKind::ResetFilters) {
+                    if (cb_.onResetFilters)
+                        cb_.onResetFilters();
+                } else if (cb_.onToggleFilter) {
+                    cb_.onToggleFilter(p.action);
+                }
+                return;
+            }
+        }
+    }
+
+private:
+    struct Row {
+        bool isHeader = false;
+        ActionKind action = ActionKind::AllFiles;
+        juce::String label;
+        int count = -1;
+        bool active = false;
+        juce::Colour accent = kSelection;
+        int indent = 0;
+        std::string payload;
+        int catId = -1;
+        juce::String rootPath;
+        bool starGlyph = false;
+        juce::Rectangle<int> bounds;
+        juce::Rectangle<int> addBounds;
+    };
+    struct Pill {
+        ActionKind action = ActionKind::ToggleV200;
+        juce::String label;
+        bool active = false;
+        juce::Colour accent = kSelection;
+        juce::Rectangle<int> bounds;
+    };
+
+    void updateHover(juce::Point<int> pos)
+    {
+        int hr = -1, hp = -1;
+        bool ha = false;
+        for (std::size_t i = 0; i < rows_.size(); ++i) {
+            if (rows_[i].isHeader) {
+                if (!rows_[i].addBounds.isEmpty() && rows_[i].addBounds.contains(pos))
+                    ha = true;
+            } else if (rows_[i].bounds.contains(pos)) {
+                hr = static_cast<int>(i);
+            }
+        }
+        for (std::size_t i = 0; i < pills_.size(); ++i)
+            if (pills_[i].bounds.contains(pos))
+                hp = static_cast<int>(i);
+        if (hr != hoveredRow_ || hp != hoveredPill_ || ha != hoveredAdd_) {
+            hoveredRow_ = hr;
+            hoveredPill_ = hp;
+            hoveredAdd_ = ha;
+            repaint();
+        }
+    }
+
+    Callbacks cb_;
+    std::vector<Row> rows_;
+    std::vector<Pill> pills_;
+    int hoveredRow_ = -1;
+    int hoveredPill_ = -1;
+    bool hoveredAdd_ = false;
+};
+
+// ---- Integrated Synth Memory (Patches & Performances flash banks + Delete + Bank Import/Export) ----------------------
+
+class SynthMemoryPane : public juce::Component,
+                        private juce::ChangeListener,
+                        private juce::Timer {
+public:
+    static constexpr int kPrograms = 128;
+    static constexpr int kPatchBanks = 32;
+    static constexpr int kPerfBanks = 8;
+
+    SynthMemoryPane(SynthSync& synth, std::function<void(std::function<void()>)> confirmDiscard)
+        : synth_(synth), confirmDiscard_(std::move(confirmDiscard))
+    {
+        bankRows_.count = [this] { return bankCount(); };
+        bankRows_.text = [this](int b) {
+            const int n = static_cast<int>(names_[b].size());
+            return "Bank " + juce::String(b + 1) + (n > 0 ? "   (" + juce::String(n) + ")" : juce::String());
+        };
+        bankRows_.dim = [this](int b) { return names_[b].empty(); };
+        bankRows_.selected = [this](int b) {
+            bank_ = b;
+            rebuildVisiblePrograms();
+            updateButtons();
+        };
+        banks_.setModel(&bankRows_);
+
+        progRows_.count = [this] { return static_cast<int>(visibleProgs_.size()); };
+        progRows_.text = [this](int row) {
+            if (!juce::isPositiveAndBelow(row, static_cast<int>(visibleProgs_.size())))
+                return juce::String();
+            const int p = visibleProgs_[static_cast<std::size_t>(row)];
+            const auto it = names_[bank_].find(p);
+            const auto num = juce::String(p + 1).paddedLeft('0', 3);
+            if (it == names_[bank_].end())
+                return num + "   -";
+            return num + "   " + it->second.first
+                 + (type_ == 0 ? "   [" + juce::String(g2::edit::categoryName(it->second.second)) + "]" : juce::String());
+        };
+        progRows_.dim = [this](int row) {
+            if (!juce::isPositiveAndBelow(row, static_cast<int>(visibleProgs_.size())))
+                return true;
+            return !names_[bank_].count(visibleProgs_[static_cast<std::size_t>(row)]);
+        };
+        progRows_.selected = [this](int) { updateButtons(); };
+        progRows_.doubleClicked = [this](int) { loadSelected(); };
+        progRows_.rightClicked = [this](int row) { showProgramMenu(row); };
+        programs_.setModel(&progRows_);
+
+        for (auto* l : {&banks_, &programs_}) {
+            l->setColour(juce::ListBox::backgroundColourId, kListBackground);
+            l->setRowHeight(22);
+            addAndMakeVisible(*l);
+        }
+
+        sortSeg_.setTooltip("Sort programs in the selected bank by number, name, or category");
+        sortSeg_.onChange = [this](int mode) {
+            sortMode_ = mode;
+            rebuildVisiblePrograms();
+        };
+        addAndMakeVisible(sortSeg_);
+
+        importBank_.setTooltip("Import a folder of .pch2/.prf2 files (or a .pchList bank file) into the selected synth bank");
+        importBank_.onClick = [this] { startBankImport(); };
+        exportBank_.setTooltip("Export every occupied entry in the selected synth bank to a folder (+ .pchList)");
+        exportBank_.onClick = [this] { startBankExport(); };
+        deleteBank_.setTooltip("Delete all entries in the selected synth bank (requires Memory Protect off)");
+        deleteBank_.onClick = [this] { confirmDeleteBank(); };
+        for (auto* b : {&importBank_, &exportBank_, &deleteBank_})
+            addAndMakeVisible(*b);
+
+        status_.setFont(theme::font());
+        status_.setColour(juce::Label::textColourId, kDimText);
+        addAndMakeVisible(status_);
+
+        cancelTransfer_.onClick = [this] { cancelTransfer("Transfer cancelled"); };
+        addChildComponent(cancelTransfer_);
+
+        slotLabel_.setFont(theme::font());
+        slotLabel_.setColour(juce::Label::textColourId, kDimText);
+        slotLabel_.setJustificationType(juce::Justification::centredRight);
+        addAndMakeVisible(slotLabel_);
+
+        slotSeg_.setTooltip("Target slot on the synth for Load / Store");
+        slotSeg_.setSelected(synth_.boundSlot() >= 0 ? synth_.boundSlot() : 0);
+        slotSeg_.onChange = [this](int) { updateButtons(); };
+        addAndMakeVisible(slotSeg_);
+
+        openInEditor_.setToggleState(true, juce::dontSendNotification);
+        openInEditor_.setTooltip("Also open the loaded patch/performance in the editor window");
+        addAndMakeVisible(openInEditor_);
+
+        loadBtn_.onClick = [this] { loadSelected(); };
+        storeBtn_.onClick = [this] { storeSelected(); };
+        deleteBtn_.onClick = [this] { deleteSelected(); };
+        for (auto* b : {&loadBtn_, &storeBtn_, &deleteBtn_})
+            addAndMakeVisible(*b);
+
+        synth_.addChangeListener(this);
+        refresh();
+    }
+
+    ~SynthMemoryPane() override
+    {
+        stopTimer();
+        synth_.removeChangeListener(this);
+    }
+
+    void setType(int type)
+    {
+        if (type_ == type)
+            return;
+        type_ = juce::jlimit(0, 1, type);
+        bank_ = 0;
+        refresh();
+        banks_.selectRow(0);
+    }
+
+    void setFilter(const juce::String& filter)
+    {
+        if (filter_ == filter)
+            return;
+        filter_ = filter;
+        rebuildVisiblePrograms();
+        updateButtons();
+    }
+
+    int selectedBank() const { return bank_; }
+    int selectedProgram() const
+    {
+        const int row = programs_.getSelectedRow();
+        return juce::isPositiveAndBelow(row, static_cast<int>(visibleProgs_.size()))
+            ? visibleProgs_[static_cast<std::size_t>(row)]
+            : -1;
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto bottom = r.removeFromBottom(28);
+        deleteBtn_.setBounds(bottom.removeFromRight(68));
+        bottom.removeFromRight(6);
+        storeBtn_.setBounds(bottom.removeFromRight(138));
+        bottom.removeFromRight(6);
+        loadBtn_.setBounds(bottom.removeFromRight(72));
+        bottom.removeFromRight(10);
+        if (type_ == 0) {
+            slotSeg_.setBounds(bottom.removeFromRight(112));
+            bottom.removeFromRight(4);
+            slotLabel_.setBounds(bottom.removeFromRight(36));
+            bottom.removeFromRight(8);
+        }
+        openInEditor_.setBounds(bottom.removeFromRight(126));
+        bottom.removeFromRight(8);
+        if (cancelTransfer_.isVisible()) {
+            cancelTransfer_.setBounds(bottom.removeFromRight(74));
+            bottom.removeFromRight(8);
+        }
+        status_.setBounds(bottom);
+        r.removeFromBottom(8);
+
+        const int sidebarW = juce::jlimit(188, 224, getWidth() * 17 / 100);
+        auto left = r.removeFromLeft(sidebarW);
+        r.removeFromLeft(8);
+
+        deleteBank_.setBounds(left.removeFromBottom(26));
+        left.removeFromBottom(5);
+        exportBank_.setBounds(left.removeFromBottom(26));
+        left.removeFromBottom(5);
+        importBank_.setBounds(left.removeFromBottom(26));
+        left.removeFromBottom(8);
+        sortSeg_.setBounds(left.removeFromBottom(24));
+        left.removeFromBottom(8);
+        banks_.setBounds(left);
+        programs_.setBounds(r);
+    }
+
+    void refresh()
+    {
+        names_.clear();
+        if (const auto* link = synth_.link(); link != nullptr && synth_.ready())
+            for (const auto& n : link->state().flash[static_cast<std::size_t>(type_)])
+                names_[n.bank][n.prog] = {juce::String(n.name), n.category};
+        for (int b = 0; b < bankCount(); ++b)
+            names_[b];
+        if (!transferring()) {
+            status_.setText(synth_.ready()
+                                ? synth_.statusText() + "   |   " + juce::String(static_cast<int>(names_[bank_].size()))
+                                      + " / 128 in Bank " + juce::String(bank_ + 1)
+                                : juce::String("Connect to a G2 or start Emulated G2 (Synth menu) to browse its flash memory"),
+                            juce::dontSendNotification);
+        }
+        banks_.updateContent();
+        banks_.repaint();
+        if (banks_.getSelectedRow() < 0 && synth_.ready())
+            banks_.selectRow(0);
+        rebuildVisiblePrograms();
+        updateButtons();
+    }
+
+private:
+    struct ListRows : public juce::ListBoxModel {
+        std::function<int()> count;
+        std::function<juce::String(int)> text;
+        std::function<bool(int)> dim;
+        std::function<void(int)> selected, doubleClicked, rightClicked;
+
+        int getNumRows() override { return count ? count() : 0; }
+        void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool isSelected) override
+        {
+            if (isSelected)
+                g.fillAll(kSelection);
+            else if (row % 2 != 0)
+                g.fillAll(juce::Colour(0xff222428));
+            g.setColour(dim && dim(row) && !isSelected ? kFaintText : juce::Colours::white);
+            g.setFont(theme::font());
+            g.drawText(text ? text(row) : juce::String(), 8, 0, width - 12, height, juce::Justification::centredLeft, true);
+        }
+        void selectedRowsChanged(int row) override { if (selected && row >= 0) selected(row); }
+        void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override { if (doubleClicked) doubleClicked(row); }
+        void listBoxItemClicked(int row, const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && rightClicked)
+                rightClicked(row);
+        }
+    };
+
+    enum class TransferKind { None, Import, Export };
+    struct ImportItem {
+        std::uint8_t prog = 0;
+        juce::File file;
+    };
+    struct ExportItem {
+        std::uint8_t prog = 0;
+        juce::String name;
+    };
+
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { refresh(); }
+
+    int bankCount() const
+    {
+        return std::max(type_ == 0 ? kPatchBanks : kPerfBanks, names_.empty() ? 0 : names_.rbegin()->first + 1);
+    }
+
+    int targetSlot() const { return type_ == 0 ? slotSeg_.selected() : 4; }
+    bool transferring() const { return transferKind_ != TransferKind::None; }
+
+    void rebuildVisiblePrograms()
+    {
+        const int prevProg = selectedProgram();
+        visibleProgs_.clear();
+        const auto q = filter_.trim().toLowerCase();
+        for (int p = 0; p < kPrograms; ++p) {
+            if (q.isNotEmpty()) {
+                const auto it = names_[bank_].find(p);
+                const auto num = juce::String(p + 1).paddedLeft('0', 3);
+                const bool matchNum = num.contains(q);
+                const bool matchName = it != names_[bank_].end() && it->second.first.toLowerCase().contains(q);
+                const bool matchCat = it != names_[bank_].end() && type_ == 0
+                    && juce::String(g2::edit::categoryName(it->second.second)).toLowerCase().contains(q);
+                if (!matchNum && !matchName && !matchCat)
+                    continue;
+            }
+            visibleProgs_.push_back(p);
+        }
+        if (sortMode_ != 0) {
+            std::stable_sort(visibleProgs_.begin(), visibleProgs_.end(), [&](int a, int b) {
+                const auto ia = names_[bank_].find(a), ib = names_[bank_].find(b);
+                const bool ha = ia != names_[bank_].end(), hb = ib != names_[bank_].end();
+                if (ha != hb)
+                    return ha; // occupied before empty
+                if (!ha)
+                    return a < b;
+                if (sortMode_ == 2 && type_ == 0 && ia->second.second != ib->second.second)
+                    return ia->second.second < ib->second.second;
+                const int cmp = ia->second.first.compareIgnoreCase(ib->second.first);
+                return cmp != 0 ? cmp < 0 : a < b;
+            });
+        }
+        programs_.updateContent();
+        if (prevProg >= 0) {
+            if (const auto it = std::find(visibleProgs_.begin(), visibleProgs_.end(), prevProg); it != visibleProgs_.end())
+                programs_.selectRow(static_cast<int>(it - visibleProgs_.begin()));
+        }
+        programs_.repaint();
+    }
+
+    void updateButtons()
+    {
+        const bool ready = synth_.ready() && !transferring();
+        const int p = selectedProgram();
+        const bool used = p >= 0 && names_[bank_].count(p);
+        slotSeg_.setVisible(type_ == 0);
+        slotLabel_.setVisible(type_ == 0);
+        loadBtn_.setEnabled(ready && used);
+        storeBtn_.setEnabled(ready && p >= 0);
+        deleteBtn_.setEnabled(ready && used);
+        importBank_.setEnabled(ready);
+        exportBank_.setEnabled(ready && !names_[bank_].empty());
+        deleteBank_.setEnabled(ready && !names_[bank_].empty());
+        storeBtn_.setButtonText(type_ == 0 ? "Store Slot " + slotLetter(targetSlot()) + " Here"
+                                           : juce::String("Store Perf Here"));
+        cancelTransfer_.setVisible(transferring());
+        resized();
+    }
+
+    void loadSelected(int overrideSlot = -1)
+    {
+        const int p = selectedProgram();
+        if (!synth_.ready() || p < 0 || !names_[bank_].count(p))
+            return;
+        const int slot = overrideSlot >= 0 ? overrideSlot : targetSlot();
+        const auto bank = static_cast<std::uint8_t>(bank_), prog = static_cast<std::uint8_t>(p);
+        if (openInEditor_.getToggleState())
+            confirmDiscard_([this, slot, bank, prog] { synth_.loadFromBank(slot, bank, prog, true); });
+        else
+            synth_.loadFromBank(slot, bank, prog, false);
+    }
+
+    void storeSelected(int overrideSlot = -1)
+    {
+        const int p = selectedProgram();
+        if (!synth_.ready() || p < 0)
+            return;
+        const int slot = overrideSlot >= 0 ? overrideSlot : targetSlot();
+        const auto bank = static_cast<std::uint8_t>(bank_), prog = static_cast<std::uint8_t>(p);
+        const auto it = names_[bank_].find(p);
+        if (it == names_[bank_].end()) {
+            synth_.storeToBank(slot, bank, prog);
+            return;
+        }
+        juce::AlertWindow::showOkCancelBox(
+            juce::MessageBoxIconType::QuestionIcon, "Replace " + it->second.first + "?",
+            "Bank " + juce::String(bank_ + 1) + ", " + juce::String(p + 1) + " holds \"" + it->second.first
+                + "\". Store over it? The synth's copy cannot be recovered.",
+            "Replace", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<SynthMemoryPane>(this), slot, bank, prog](int r) {
+                if (safe && r == 1)
+                    safe->synth_.storeToBank(slot, bank, prog);
+            }));
+    }
+
+    void deleteSelected()
+    {
+        const int p = selectedProgram();
+        if (!synth_.ready() || p < 0 || !names_[bank_].count(p))
+            return;
+        const auto name = names_[bank_][p].first;
+        const auto bank = static_cast<std::uint8_t>(bank_), prog = static_cast<std::uint8_t>(p);
+        const int type = type_;
+        juce::AlertWindow::showOkCancelBox(
+            juce::MessageBoxIconType::WarningIcon, "Delete \"" + name + "\" from Synth?",
+            "Delete Bank " + juce::String(bank_ + 1) + ", " + juce::String(p + 1) + " (\"" + name + "\") from the synth's flash memory?",
+            "Delete", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<SynthMemoryPane>(this), type, bank, prog](int r) {
+                if (safe && r == 1)
+                    safe->synth_.deleteFromBank(type, bank, prog);
+            }));
+    }
+
+    void confirmDeleteBank()
+    {
+        if (!synth_.ready() || names_[bank_].empty())
+            return;
+        const int count = static_cast<int>(names_[bank_].size());
+        const auto bank = static_cast<std::uint8_t>(bank_);
+        const int type = type_;
+        juce::AlertWindow::showOkCancelBox(
+            juce::MessageBoxIconType::WarningIcon,
+            "Delete Bank " + juce::String(bank_ + 1) + "?",
+            "Delete all " + juce::String(count) + (type == 0 ? " patches" : " performances")
+                + " in Bank " + juce::String(bank_ + 1) + " from the synth's flash memory? This cannot be undone.",
+            "Delete Bank", "Cancel", this,
+            juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<SynthMemoryPane>(this), type, bank](int r) {
+                if (safe && r == 1)
+                    safe->synth_.deleteBank(type, bank);
+            }));
+    }
+
+    void showProgramMenu(int row)
+    {
+        if (!juce::isPositiveAndBelow(row, static_cast<int>(visibleProgs_.size())))
+            return;
+        programs_.selectRow(row);
+        const int p = visibleProgs_[static_cast<std::size_t>(row)];
+        const bool ready = synth_.ready() && !transferring();
+        const bool used = names_[bank_].count(p) != 0;
+        juce::PopupMenu menu;
+        if (type_ == 0) {
+            for (int s = 0; s < 4; ++s)
+                menu.addItem(10 + s, "Load into Slot " + slotLetter(s), ready && used);
+            menu.addSeparator();
+            for (int s = 0; s < 4; ++s)
+                menu.addItem(20 + s, "Store Slot " + slotLetter(s) + " Here", ready);
+        } else {
+            menu.addItem(14, "Load Performance", ready && used);
+            menu.addItem(24, "Store Performance Here", ready);
+        }
+        menu.addSeparator();
+        menu.addItem(30, "Delete from Synth", ready && used);
+        menu.showMenuAsync(juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<SynthMemoryPane>(this)](int id) {
+            if (!safe || id <= 0)
+                return;
+            if (id >= 10 && id <= 14)
+                safe->loadSelected(id - 10);
+            else if (id >= 20 && id <= 24)
+                safe->storeSelected(id - 20);
+            else if (id == 30)
+                safe->deleteSelected();
+        });
+    }
+
+    void startBankImport()
+    {
+        if (!synth_.ready())
+            return;
+        if (synth_.link() && synth_.link()->state().settings.memoryProtect) {
+            juce::AlertWindow::showMessageBoxAsync(
+                juce::MessageBoxIconType::WarningIcon, "Memory Protect Is On",
+                "Turn off Memory Protect in Synth > Synth Settings... before importing a bank into the synth.", "OK", this);
+            return;
+        }
+        const auto ext = type_ == 0 ? "*.pch2;*.pchList" : "*.prf2;*.pchList";
+        chooser_ = std::make_unique<juce::FileChooser>(
+            "Select a folder of " + juce::String(type_ == 0 ? ".pch2 patches" : ".prf2 performances")
+                + " to import into Bank " + juce::String(bank_ + 1),
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), ext);
+        chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [safe = juce::Component::SafePointer<SynthMemoryPane>(this)](const juce::FileChooser& fc) {
+                                  const auto dir = fc.getResult();
+                                  if (!safe || !dir.isDirectory())
+                                      return;
+                                  safe->beginImportFromFolder(dir);
+                              });
+    }
+
+    void beginImportFromFolder(const juce::File& dir)
+    {
+        importQueue_.clear();
+        const juce::String pattern = type_ == 0 ? "*.pch2" : "*.prf2";
+        // If a .pchList exists in the folder, respect its slot numbers; otherwise import alphabetically 1..128.
+        const auto lists = dir.findChildFiles(juce::File::findFiles, false, "*.pchList");
+        if (!lists.isEmpty()) {
+            juce::StringArray lines;
+            lists[0].readLines(lines);
+            for (const auto& raw : lines) {
+                const auto line = raw.trim();
+                if (line.isEmpty())
+                    continue;
+                const int sep = line.indexOfAnyOf(" \t=:");
+                if (sep > 0) {
+                    const int num = line.substring(0, sep).getIntValue();
+                    const auto fname = line.substring(sep + 1).trim();
+                    const auto f = dir.getChildFile(fname);
+                    if (num >= 0 && num < kPrograms && f.existsAsFile())
+                        importQueue_.push_back({static_cast<std::uint8_t>(num), f});
+                }
+            }
+        }
+        if (importQueue_.empty()) {
+            auto files = dir.findChildFiles(juce::File::findFiles, false, pattern);
+            files.sort();
+            for (int i = 0; i < files.size() && i < kPrograms; ++i)
+                importQueue_.push_back({static_cast<std::uint8_t>(i), files[i]});
+        }
+        if (importQueue_.empty()) {
+            status_.setText("No " + pattern + " files found in " + dir.getFileName(), juce::dontSendNotification);
+            return;
+        }
+        transferBank_ = static_cast<std::uint8_t>(bank_);
+        transferIndex_ = 0;
+        transferErrors_ = 0;
+        transferKind_ = TransferKind::Import;
+        transferNextAt_ = 0;
+        updateButtons();
+        startTimer(80);
+    }
+
+    void startBankExport()
+    {
+        if (!synth_.ready() || names_[bank_].empty())
+            return;
+        chooser_ = std::make_unique<juce::FileChooser>(
+            "Choose a destination folder for Bank " + juce::String(bank_ + 1),
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory));
+        chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [safe = juce::Component::SafePointer<SynthMemoryPane>(this)](const juce::FileChooser& fc) {
+                                  const auto dir = fc.getResult();
+                                  if (!safe || !dir.isDirectory())
+                                      return;
+                                  safe->beginExportToFolder(dir);
+                              });
+    }
+
+    void beginExportToFolder(const juce::File& dir)
+    {
+        exportDir_ = dir;
+        exportQueue_.clear();
+        exportListLines_.clear();
+        for (const auto& [prog, pair] : names_[bank_])
+            exportQueue_.push_back({static_cast<std::uint8_t>(prog), pair.first});
+        if (exportQueue_.empty())
+            return;
+        transferBank_ = static_cast<std::uint8_t>(bank_);
+        transferIndex_ = 0;
+        transferErrors_ = 0;
+        exportWaiting_ = false;
+        transferKind_ = TransferKind::Export;
+        updateButtons();
+        startTimer(80);
+    }
+
+    void cancelTransfer(const juce::String& reason)
+    {
+        stopTimer();
+        transferKind_ = TransferKind::None;
+        exportWaiting_ = false;
+        status_.setText(reason, juce::dontSendNotification);
+        updateButtons();
+    }
+
+    void timerCallback() override
+    {
+        if (!synth_.ready()) {
+            cancelTransfer("Transfer stopped: synth disconnected");
+            return;
+        }
+        const auto now = juce::Time::getMillisecondCounter();
+        if (transferKind_ == TransferKind::Import) {
+            if (now < transferNextAt_)
+                return;
+            if (transferIndex_ >= importQueue_.size()) {
+                cancelTransfer("Imported " + juce::String(static_cast<int>(importQueue_.size()) - transferErrors_)
+                               + " items into Bank " + juce::String(transferBank_ + 1)
+                               + (transferErrors_ > 0 ? " (" + juce::String(transferErrors_) + " skipped)" : ""));
+                return;
+            }
+            const auto& item = importQueue_[transferIndex_++];
+            status_.setText("Importing " + juce::String(static_cast<int>(transferIndex_)) + " / "
+                                + juce::String(static_cast<int>(importQueue_.size())) + ": "
+                                + item.file.getFileNameWithoutExtension() + "...",
+                            juce::dontSendNotification);
+            juce::MemoryBlock mb;
+            if (!item.file.loadFileAsData(mb)) {
+                ++transferErrors_;
+                return;
+            }
+            try {
+                const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
+                const auto loaded = g2::load({bytes, mb.getSize()}, {true});
+                const std::string name = g2::edit::modularName(item.file.getFileNameWithoutExtension().toStdString());
+                bool ok = false;
+                if (type_ == 0 && !loaded.isPerformance())
+                    ok = synth_.storePatchToBank(std::get<g2::Patch>(loaded.content), name, targetSlot(), transferBank_, item.prog);
+                else if (type_ == 1 && loaded.isPerformance())
+                    ok = synth_.storePerformanceToBank(std::get<g2::Performance>(loaded.content), name, transferBank_, item.prog);
+                if (!ok)
+                    ++transferErrors_;
+                transferNextAt_ = now + 450;
+            } catch (const std::exception&) {
+                ++transferErrors_;
+            }
+            return;
+        }
+
+        if (transferKind_ == TransferKind::Export) {
+            if (!exportWaiting_) {
+                if (transferIndex_ >= exportQueue_.size()) {
+                    const juce::String listName = (type_ == 0 ? "PatchBank" : "PerfBank")
+                                                + juce::String(transferBank_ + 1) + ".pchList";
+                    exportDir_.getChildFile(listName).replaceWithText(exportListLines_.joinIntoString("\n") + "\n");
+                    cancelTransfer("Exported " + juce::String(static_cast<int>(exportQueue_.size()) - transferErrors_)
+                                   + " items from Bank " + juce::String(transferBank_ + 1) + " to " + exportDir_.getFileName());
+                    return;
+                }
+                const auto& item = exportQueue_[transferIndex_];
+                status_.setText("Exporting " + juce::String(static_cast<int>(transferIndex_) + 1) + " / "
+                                    + juce::String(static_cast<int>(exportQueue_.size())) + ": " + item.name + "...",
+                                juce::dontSendNotification);
+                exportBeforeRev_ = synth_.link() ? synth_.link()->stateRevision() : 0;
+                exportStartedAt_ = now;
+                exportWaiting_ = true;
+                synth_.loadFromBank(targetSlot(), transferBank_, item.prog, false);
+                return;
+            }
+            const auto rev = synth_.link() ? synth_.link()->stateRevision() : 0;
+            // Wait until the loaded patch/performance settles in the mirror (or timeout after 3s).
+            if (rev == exportBeforeRev_ && now - exportStartedAt_ < 3000)
+                return;
+            if (now - exportStartedAt_ < 350)
+                return;
+            const auto& item = exportQueue_[transferIndex_++];
+            exportWaiting_ = false;
+            try {
+                const auto safeBase = juce::String(g2::edit::fileNameForPatch(item.name.toStdString())).trim();
+                const auto ext = type_ == 0 ? ".pch2" : ".prf2";
+                juce::File out = exportDir_.getChildFile((safeBase.isEmpty() ? juce::String("Entry_") + juce::String(item.prog + 1) : safeBase) + ext);
+                for (int n = 2; out.existsAsFile(); ++n)
+                    out = exportDir_.getChildFile(safeBase + "_" + juce::String(n) + ext);
+                std::vector<std::uint8_t> bytes;
+                if (type_ == 0) {
+                    if (const auto sp = synth_.synthSlotPatch(targetSlot())) {
+                        auto p = sp->first;
+                        p.textHeader = g2::firmware::withFirmwareInfoHeader(p.textHeader, g2::file::FileType::Patch,
+                                                                            g2::firmware::analyze(p));
+                        bytes = g2::savePatch(p);
+                    }
+                } else if (synth_.link()) {
+                    auto perf = synth_.link()->state().performance();
+                    perf.textHeader = g2::firmware::withFirmwareInfoHeader(perf.textHeader, g2::file::FileType::Performance,
+                                                                           g2::firmware::analyze(perf));
+                    bytes = g2::savePerformance(perf);
+                }
+                if (!bytes.empty() && out.replaceWithData(bytes.data(), bytes.size()))
+                    exportListLines_.add(juce::String(item.prog) + " " + out.getFileName());
+                else
+                    ++transferErrors_;
+            } catch (const std::exception&) {
+                ++transferErrors_;
+            }
+        }
+    }
+
+    SynthSync& synth_;
+    std::function<void(std::function<void()>)> confirmDiscard_;
+    int type_ = 0; // 0 = patches, 1 = performances
+    int bank_ = 0;
+    int sortMode_ = 0; // 0 = Num, 1 = Name, 2 = Cat
+    juce::String filter_;
+    std::map<int, std::map<int, std::pair<juce::String, std::uint8_t>>> names_;
+    std::vector<int> visibleProgs_;
+    ListRows bankRows_, progRows_;
+    juce::ListBox banks_{"Banks"}, programs_{"Programs"};
+    SegmentedBar sortSeg_{{"Num", "Name", "Cat"}};
+    juce::TextButton importBank_{"Import Bank..."}, exportBank_{"Export Bank..."}, deleteBank_{"Delete Bank..."};
+    juce::Label status_, slotLabel_{{}, "Slot:"};
+    SegmentedBar slotSeg_{{"A", "B", "C", "D"}};
+    juce::ToggleButton openInEditor_{"Open in editor"};
+    juce::TextButton loadBtn_{"Load"}, storeBtn_{"Store Here"}, deleteBtn_{"Delete"}, cancelTransfer_{"Cancel"};
+    std::unique_ptr<juce::FileChooser> chooser_;
+
+    TransferKind transferKind_ = TransferKind::None;
+    std::uint8_t transferBank_ = 0;
+    std::size_t transferIndex_ = 0;
+    int transferErrors_ = 0;
+    juce::uint32 transferNextAt_ = 0;
+    std::vector<ImportItem> importQueue_;
+    std::vector<ExportItem> exportQueue_;
+    juce::File exportDir_;
+    juce::StringArray exportListLines_;
+    bool exportWaiting_ = false;
+    std::uint64_t exportBeforeRev_ = 0;
+    juce::uint32 exportStartedAt_ = 0;
+};
+
 } // namespace
 
 LibraryStore LibraryStore::userSettings()
@@ -426,59 +1595,111 @@ public:
         model_.marks.setFavouritesText(store_.get(kFavouritesKey).toStdString());
         model_.marks.setRecentText(store_.get(kRecentKey).toStdString());
 
-        // ---- search and filters
+        // ---- source tabs (Disk | Synth Patches | Synth Perfs — classic Patch Browser Cmd/Ctrl-B)
+        if (host_.synth != nullptr) {
+            sourceSeg_.setTooltip("Browse files on disk or patches and performances stored in the synth's flash memory");
+            sourceSeg_.onChange = [this](int idx) { setActiveTab(static_cast<PatchLibrary::Tab>(idx)); };
+            addAndMakeVisible(sourceSeg_);
+            synthPane_ = std::make_unique<SynthMemoryPane>(*host_.synth, host_.confirmDiscard);
+            addChildComponent(*synthPane_);
+        }
+
+        // ---- search and compact segmented top bar (zero dropdown clutter)
         search_.setFont(theme::font());
-        search_.setTextToShowWhenEmpty("Search names, notes, folders and modules (try \"vocoder\")", kFaintText);
+        search_.setTextToShowWhenEmpty("Search names, notes, folders, modules, or \"v2.00\" / \"polyat\"...", kFaintText);
         search_.setSelectAllWhenFocused(true);
         search_.onTextChange = [this] {
-            model_.query.text = search_.getText().toStdString();
-            queryChanged();
+            clearSearch_.setVisible(search_.getText().isNotEmpty());
+            if (activeTab_ == PatchLibrary::Tab::Disk) {
+                model_.query.text = search_.getText().toStdString();
+                queryChanged();
+            } else if (synthPane_) {
+                synthPane_->setFilter(search_.getText());
+            }
         };
         search_.onReturnKey = [this] { openSelected(); };
         search_.onEscapeKey = [this] { escape(); };
         search_.onListKey = [this](const juce::KeyPress& key) { return listKey(key); };
         addAndMakeVisible(search_);
 
-        type_.addItem("Patches and Performances", 1);
-        type_.addItem("Patches", 2);
-        type_.addItem("Performances", 3);
-        type_.setSelectedId(1, juce::dontSendNotification);
-        type_.onChange = [this] {
-            model_.query.type = static_cast<g2::library::TypeFilter>(type_.getSelectedId() - 1);
-            queryChanged();
-        };
-        addAndMakeVisible(type_);
+        clearSearch_.setTooltip("Clear search");
+        clearSearch_.onClick = [this] { search_.setText({}); };
+        addChildComponent(clearSearch_);
 
-        category_.addItem("Every Category", 1);
-        for (int c = 0; c < 16; ++c)
-            category_.addItem(g2::edit::categoryName(static_cast<std::uint8_t>(c)), 2 + c);
-        category_.setSelectedId(1, juce::dontSendNotification);
-        category_.onChange = [this] {
-            model_.query.category = category_.getSelectedId() - 2;
+        typeSeg_.onChange = [this](int idx) {
+            model_.query.type = static_cast<g2::library::TypeFilter>(idx);
             queryChanged();
         };
-        addAndMakeVisible(category_);
+        typeSeg_.setTooltip("Show all files, patches only, or performances only");
+        addAndMakeVisible(typeSeg_);
 
         modules_.onClick = [this] { showModuleMenu(); };
-        modules_.setTooltip("Only the files that contain these modules");
+        modules_.setTooltip("Filter to files containing specific modules");
         addAndMakeVisible(modules_);
 
-        auto filter = [this](juce::ToggleButton& b, bool g2::library::Query::* field, const juce::String& tip) {
-            b.setTooltip(tip);
-            b.onClick = [this, &b, field] {
-                model_.query.*field = b.getToggleState();
-                queryChanged();
-            };
-            addAndMakeVisible(b);
+        // ---- left facet sidebar (Smart views, clickable Folders/Banks, Filter pills, Categories with counts)
+        FacetSidebar::Callbacks scb;
+        scb.onAllFiles = [this] {
+            model_.query.favourites = false;
+            model_.query.recent = false;
+            model_.query.unreadable = false;
+            model_.query.folderPrefix.clear();
+            queryChanged();
         };
-        filter(starred_, &g2::library::Query::favourites, "Only the files you starred (click a file's star, or Cmd/Ctrl-D)");
-        filter(recent_, &g2::library::Query::recent, "Only the files opened from here lately");
-        filter(audioIn_, &g2::library::Query::audioIn, "Only the files with an In module that listens to the G2's audio inputs");
-        filter(fits_, &g2::library::Query::fitsUnexpanded,
-               "Only the files whose voices all fit a G2 without expansion (4 DSPs): G2fresh's load estimate and the "
-               "manual's rule, so an estimate");
-        filter(unreadable_, &g2::library::Query::unreadable, "The files that could not be read, and why");
-        unreadable_.setVisible(false);
+        scb.onToggleStarred = [this] {
+            model_.query.favourites = !model_.query.favourites;
+            if (model_.query.favourites)
+                model_.query.unreadable = false;
+            queryChanged();
+        };
+        scb.onToggleRecent = [this] {
+            model_.query.recent = !model_.query.recent;
+            if (model_.query.recent)
+                model_.query.unreadable = false;
+            queryChanged();
+        };
+        scb.onToggleUnreadable = [this] {
+            model_.query.unreadable = !model_.query.unreadable;
+            queryChanged();
+        };
+        scb.onAddFolder = [this] { addFolder(); };
+        scb.onSelectFolder = [this](const std::string& prefix) {
+            model_.query.folderPrefix = (model_.query.folderPrefix == prefix) ? std::string() : prefix;
+            model_.query.unreadable = false;
+            queryChanged();
+        };
+        scb.onFolderContextMenu = [this](const juce::String& rootPath) { showFolderContextMenu(rootPath); };
+        scb.onSelectCategory = [this](int cat) {
+            model_.query.category = (model_.query.category == cat) ? -1 : cat;
+            queryChanged();
+        };
+        scb.onToggleFilter = [this](FacetSidebar::ActionKind act) {
+            if (act == FacetSidebar::ActionKind::ToggleV200)
+                model_.query.customFirmwareOnly = !model_.query.customFirmwareOnly;
+            else if (act == FacetSidebar::ActionKind::TogglePolyAt)
+                model_.query.polyAtOnly = !model_.query.polyAtOnly;
+            else if (act == FacetSidebar::ActionKind::ToggleRelVel)
+                model_.query.relVelOnly = !model_.query.relVelOnly;
+            else if (act == FacetSidebar::ActionKind::ToggleAudioIn)
+                model_.query.audioIn = !model_.query.audioIn;
+            else if (act == FacetSidebar::ActionKind::ToggleFits4)
+                model_.query.fitsUnexpanded = !model_.query.fitsUnexpanded;
+            queryChanged();
+        };
+        scb.onResetFilters = [this] {
+            search_.setText({}, false);
+            clearSearch_.setVisible(false);
+            typeSeg_.setSelected(0);
+            model_.clearFilters();
+            updateModulesButton();
+            rowsChanged(true);
+            refreshSidebar();
+        };
+        sidebar_ = std::make_unique<FacetSidebar>(std::move(scb));
+        sidebarViewport_.setViewedComponent(sidebar_.get(), false);
+        sidebarViewport_.setScrollBarsShown(true, false);
+        sidebarViewport_.setScrollBarThickness(8);
+        addAndMakeVisible(sidebarViewport_);
 
         // ---- the list
         auto& header = table_.getHeader();
@@ -491,6 +1712,7 @@ public:
         header.addColumn("Voices", static_cast<int>(Column::Voices), 60, 58, 90, sortable);
         header.addColumn("Modules", static_cast<int>(Column::Modules), 68, 66, 90, sortable);
         header.addColumn("Load", static_cast<int>(Column::Load), 54, 52, 90, sortable);
+        header.addColumn("Firmware", static_cast<int>(Column::Firmware), 66, 58, 94, sortable);
         header.addColumn("Version", static_cast<int>(Column::Version), 62, 60, 90, sortable);
         header.addColumn("Date", static_cast<int>(Column::Date), 92, 90, 120, sortable);
         header.addColumn("Folder", static_cast<int>(Column::Folder), 200, 50, -1, sortable);
@@ -518,12 +1740,10 @@ public:
         addChildComponent(showFolder_);
         addAndMakeVisible(detail_);
 
-        // ---- the bottom row
+        // ---- the bottom action bar (direct 1-click controls, zero dropdowns)
         status_.setFont(theme::font());
         status_.setMinimumHorizontalScale(0.8f);
         addAndMakeVisible(status_);
-        foldersButton_.onClick = [this] { showFoldersMenu(); };
-        foldersButton_.setTooltip("The folders of patches this library shows, with their subfolders");
         rescan_.onClick = [this] { rescan(); };
         rescan_.setTooltip("Look in the folders again for new, changed and removed files (Cmd/Ctrl-R)");
         onSelect_.setTooltip("Audition every file as it is selected (off: Space auditions the selected file)");
@@ -532,18 +1752,19 @@ public:
                 auditionSelected();
         };
         audition_.onClick = [this] { toggleAudition(); };
-        slotButton_.onClick = [this] { showSlotMenu(); };
+        slotStrip_.onSlot = [this](int s) { openInSlot(s); };
         open_.onClick = [this] { openSelected(); };
         open_.setTooltip("Open the file in the editor, as File > Open (Return, or a double-click)");
-        for (auto* b : {&foldersButton_, &rescan_, &audition_, &slotButton_, &open_})
+        for (auto* b : {&rescan_, &audition_, &open_})
             addAndMakeVisible(*b);
+        addAndMakeVisible(slotStrip_);
         addAndMakeVisible(onSelect_);
 
         if (host_.synth != nullptr)
             host_.synth->addChangeListener(this);
         host_.doc.addChangeListener(this);
         updateModulesButton();
-        setSize(1180, 700);
+        setSize(1260, 720);
         rescan();
     }
 
@@ -560,12 +1781,47 @@ public:
     bool scanning() const { return scanning_; }
 
     // The window opened (again): what changed on disk since shows, and typing searches.
-    void opened()
+    void opened(PatchLibrary::Tab tab = PatchLibrary::Tab::Disk)
     {
-        if (!scanning_)
+        setActiveTab(tab);
+        if (tab == PatchLibrary::Tab::Disk && !scanning_)
             rescan();
         startTimerHz(20);
         search_.grabKeyboardFocus();
+    }
+
+    void setActiveTab(PatchLibrary::Tab tab)
+    {
+        if (host_.synth == nullptr)
+            tab = PatchLibrary::Tab::Disk;
+        if (tab != PatchLibrary::Tab::Disk)
+            stopAudition();
+        activeTab_ = tab;
+        sourceSeg_.setSelected(static_cast<int>(tab));
+        const bool disk = (tab == PatchLibrary::Tab::Disk);
+        for (juce::Component* c : std::initializer_list<juce::Component*>{
+                 &typeSeg_, &modules_, &sidebarViewport_, &table_, &detail_, &rescan_, &audition_, &open_, &slotStrip_,
+                 &onSelect_, &status_})
+            c->setVisible(disk);
+        if (synthPane_) {
+            synthPane_->setVisible(!disk);
+            if (!disk) {
+                synthPane_->setType(tab == PatchLibrary::Tab::SynthPerfs ? 1 : 0);
+                synthPane_->setFilter(search_.getText());
+                synthPane_->refresh();
+            }
+        }
+        search_.setTextToShowWhenEmpty(
+            disk ? "Search names, notes, folders, modules, or \"v2.00\" / \"polyat\"..."
+                 : "Filter programs in this bank by number, name, or category...",
+            kFaintText);
+        if (disk) {
+            model_.query.text = search_.getText().toStdString();
+            queryChanged();
+        }
+        updateEmptyLinks();
+        resized();
+        repaint();
     }
     // The window closed.
     void closed()
@@ -596,17 +1852,19 @@ public:
 
     void paintOverChildren(juce::Graphics& g) override
     {
+        if (activeTab_ != PatchLibrary::Tab::Disk)
+            return;
         // An empty list says what to do about it.
         juce::String hint;
         if (folders_.isEmpty())
-            hint = "Add a folder of G2 patches (.pch2) and performances (.prf2): Folders > Add Folder...\n\n"
+            hint = "Add a folder of G2 patches (.pch2) and performances (.prf2): click \"+ Add\" next to FOLDERS in the sidebar.\n\n"
                    "G2fresh comes without patches. It reads yours where they are, with their subfolders, and never "
                    "changes them.";
         else if (model_.index.size() == 0 && !scanning_)
             hint = "No .pch2 or .prf2 file in "
                  + (folders_.size() == 1 ? juce::File(folders_[0]).getParentDirectory().getFileName() + "/" + juce::File(folders_[0]).getFileName()
                                          : juce::String("the chosen folders"))
-                 + " yet. Put your patches there (subfolders too), or add a folder: Folders > Add Folder...\n\n"
+                 + " yet. Put your patches there (subfolders too), or click \"+ Add\" next to FOLDERS in the sidebar.\n\n"
                    "G2fresh comes without patches. You can download these, unzip them into the folder, then Rescan:";
         else if (model_.rowCount() == 0 && !scanning_)
             hint = "No file matches the search and the filters.";
@@ -623,42 +1881,51 @@ public:
     void resized() override
     {
         auto r = getLocalBounds().reduced(10);
-        auto top = r.removeFromTop(26);
-        modules_.setBounds(top.removeFromRight(190));
-        top.removeFromRight(6);
-        category_.setBounds(top.removeFromRight(140));
-        top.removeFromRight(6);
-        type_.setBounds(top.removeFromRight(200));
-        top.removeFromRight(8);
-        search_.setBounds(top);
-        r.removeFromTop(6);
-        auto filters = r.removeFromTop(24);
-        for (auto* b : {&starred_, &recent_, &audioIn_, &fits_, &unreadable_}) {
-            if (!b->isVisible())
-                continue;
-            b->setBounds(filters.removeFromLeft(juce::GlyphArrangement::getStringWidthInt(theme::font(), b->getButtonText()) + 44));
-            filters.removeFromLeft(6);
+        // Single sleek top bar: [Disk | Synth Patches | Synth Perfs] | Search (+ clear x) | [All | Patches | Perfs] | + Module filter
+        auto top = r.removeFromTop(28);
+        if (host_.synth != nullptr) {
+            sourceSeg_.setBounds(top.removeFromLeft(252));
+            top.removeFromLeft(8);
         }
-        r.removeFromTop(6);
+        if (activeTab_ == PatchLibrary::Tab::Disk) {
+            const int modW = model_.query.modules.empty() ? 98 : 176;
+            modules_.setBounds(top.removeFromRight(modW));
+            top.removeFromRight(8);
+            typeSeg_.setBounds(top.removeFromRight(186));
+            top.removeFromRight(8);
+        }
+        search_.setBounds(top);
+        clearSearch_.setBounds(top.getRight() - 24, top.getY() + 3, 21, top.getHeight() - 6);
+        r.removeFromTop(8);
 
+        if (activeTab_ != PatchLibrary::Tab::Disk && synthPane_) {
+            synthPane_->setBounds(r);
+            return;
+        }
+
+        // Bottom bar: Rescan | Status ... | Auto-Audition | Audition | Slot [A][B][C][D] | Open
         auto bottom = r.removeFromBottom(28);
-        foldersButton_.setBounds(bottom.removeFromLeft(96));
-        bottom.removeFromLeft(6);
-        rescan_.setBounds(bottom.removeFromLeft(76));
-        open_.setBounds(bottom.removeFromRight(84));
-        bottom.removeFromRight(6);
-        slotButton_.setBounds(bottom.removeFromRight(118));
-        bottom.removeFromRight(6);
-        audition_.setBounds(bottom.removeFromRight(124));
-        bottom.removeFromRight(6);
-        onSelect_.setBounds(bottom.removeFromRight(152));
-        r.removeFromBottom(6);
-        status_.setBounds(r.removeFromBottom(22));
-        r.removeFromBottom(4);
+        rescan_.setBounds(bottom.removeFromLeft(74));
+        bottom.removeFromLeft(8);
+        open_.setBounds(bottom.removeFromRight(78));
+        bottom.removeFromRight(8);
+        slotStrip_.setBounds(bottom.removeFromRight(140));
+        bottom.removeFromRight(8);
+        audition_.setBounds(bottom.removeFromRight(114));
+        bottom.removeFromRight(8);
+        onSelect_.setBounds(bottom.removeFromRight(136));
+        bottom.removeFromRight(8);
+        status_.setBounds(bottom);
+        r.removeFromBottom(8);
 
-        detail_.setBounds(r.removeFromRight(juce::jlimit(280, 380, getWidth() * 3 / 10)));
+        // 3-pane body: Left Facet Sidebar | Middle Patch Table | Right Preview & Details
+        const int sidebarW = juce::jlimit(188, 224, getWidth() * 17 / 100);
+        sidebarViewport_.setBounds(r.removeFromLeft(sidebarW));
+        r.removeFromLeft(8);
+        detail_.setBounds(r.removeFromRight(juce::jlimit(270, 360, getWidth() * 27 / 100)));
         r.removeFromRight(8);
         table_.setBounds(r);
+        refreshSidebar();
         {
             // The links under the empty list's hint.
             auto links = r.withTrimmedTop(r.getHeight() / 2 + 30).reduced(40, 0);
@@ -724,6 +1991,14 @@ private:
         juce::Colour colour = column == Column::Name ? juce::Colours::white : kDimText;
         if (!e.readable())
             colour = kProblem;
+        else if (column == Column::Firmware) {
+            if (e.requiresCustomFirmware())
+                colour = kAmber;
+            else if (e.recommendsCustomFirmware())
+                colour = juce::Colour(0xff67c7e8);
+            else
+                colour = kFaintText;
+        }
         else if (column == Column::Version && e.converted())
             colour = kAmber; // converted when it is opened
         else if (column == Column::Load && e.voiceLoad() > 1000)
@@ -795,6 +2070,27 @@ private:
             return text(e.name() + "\nCannot be read: " + e.error);
         switch (static_cast<Column>(columnId)) {
         case Column::Favourite: return "Star this file (Cmd/Ctrl-D)";
+        case Column::Firmware: {
+            if (e.requiresCustomFirmware()) {
+                std::string custom;
+                for (const auto& m : e.modules) {
+                    if (const auto* def = g2::db::find(m.type); def != nullptr && def->minFirmware >= 200) {
+                        if (!custom.empty())
+                            custom += ", ";
+                        custom += def->shortName;
+                    }
+                }
+                return text("Requires G2X+ firmware " + g2::firmware::formatVersion(e.minFirmware)
+                            + (custom.empty() ? std::string() : " (custom modules: " + custom + ")"));
+            }
+            if (e.recommendsCustomFirmware())
+                return text("Stock OS compatible (falls back to channel aftertouch); full per-voice PolyAT on G2X+ "
+                            + g2::firmware::formatVersion(e.recFirmware)
+                            + (e.usesRelVel ? " + Release Velocity" : ""));
+            if (e.usesRelVel)
+                return "Stock OS v1.40+ (uses Release Velocity)";
+            return "Stock OS v1.40+";
+        }
         case Column::Version: return e.converted() ? "An older file format: converted when it is opened" : juce::String();
         case Column::Load: return "One voice's share of a DSP, estimated by G2fresh (the larger of cycles and memory)";
         case Column::Folder: return text(e.path);
@@ -868,10 +2164,19 @@ private:
     }
 
     // ---- Rows and selection
+    void refreshSidebar()
+    {
+        if (sidebar_ != nullptr) {
+            const int w = juce::jmax(160, sidebarViewport_.getWidth() - sidebarViewport_.getScrollBarThickness());
+            sidebar_->rebuild(model_, folders_, w);
+        }
+    }
+
     void queryChanged()
     {
         model_.refresh();
         rowsChanged(true);
+        refreshSidebar();
     }
 
     // The model's rows changed: the list follows. `show` scrolls to the selection (not while a scan adds rows).
@@ -946,10 +2251,11 @@ private:
                                            "the audition stops or this window closes"
                                    : juce::String("Connect a G2 first (Synth menu): the Emulated G2, or a G2 on USB"));
         onSelect_.setEnabled(ready);
-        slotButton_.setEnabled(e != nullptr && slotsOffered(*e));
-        slotButton_.setTooltip(host_.doc.isPerformance() ? "Put the selected patch in a slot of the open performance"
-                                                         : "Open the selected patch and send it to a slot of the connected G2 "
-                                                           "(the original's File > Open To)");
+        slotStrip_.setSlotsEnabled(
+            e != nullptr && slotsOffered(*e),
+            host_.doc.isPerformance()
+                ? "Click A, B, C, or D to load the selected patch into that performance slot"
+                : "Click A, B, C, or D to open the selected patch and send it directly to that synth slot");
         updateStatus();
     }
 
@@ -1004,14 +2310,9 @@ private:
             if (rowsStale_ && (!scanning_ || now - lastRefresh_ > 250)) {
                 rowsStale_ = false;
                 lastRefresh_ = now;
-                const std::size_t unreadable = model_.index.unreadableCount();
-                if (unreadable_.isVisible() != (unreadable != 0 || unreadable_.getToggleState())) {
-                    unreadable_.setVisible(unreadable != 0 || unreadable_.getToggleState());
-                    resized();
-                }
-                unreadable_.setButtonText("Unreadable (" + juce::String(static_cast<int>(unreadable)) + ")");
                 model_.refresh();
                 rowsChanged(false);
+                refreshSidebar();
             }
             if (!scanning_)
                 updateStatus();
@@ -1224,6 +2525,7 @@ private:
         model_.toggleFavourite(row);
         store_.set(kFavouritesKey, text(model_.marks.favouritesText()));
         rowsChanged(false);
+        refreshSidebar();
     }
 
     // ---- Menus
@@ -1239,7 +2541,8 @@ private:
         for (const auto type : model_.query.modules)
             if (const auto* def = g2::db::find(type))
                 names.add(def->shortName);
-        modules_.setButtonText(names.isEmpty() ? juce::String("With Any Modules") : "With " + names.joinIntoString(" + "));
+        modules_.setButtonText(names.isEmpty() ? juce::String("+ Module") : "Mod: " + names.joinIntoString(" + "));
+        resized();
     }
 
     void showModuleMenu()
@@ -1286,29 +2589,28 @@ private:
                            });
     }
 
-    void showFoldersMenu()
+    void showFolderContextMenu(const juce::String& rootPath)
     {
+        const juce::File folder(rootPath);
         juce::PopupMenu menu;
-        for (int i = 0; i < folders_.size(); ++i) {
-            const juce::File folder(folders_[i]);
-            juce::PopupMenu sub;
-            sub.addItem(200 + i, "Remove from the Library (the folder stays on the disk)");
-            sub.addItem(300 + i, "Show the Folder", folder.isDirectory());
-            menu.addSubMenu(folder.getFullPathName() + (folder.isDirectory() ? "" : "  (not found)"), sub);
-        }
-        if (!folders_.isEmpty())
-            menu.addSeparator();
-        menu.addItem(1, "Add Folder...");
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(foldersButton_),
-                           [safe = juce::Component::SafePointer<PatchLibraryPanel>(this)](int id) {
+#if JUCE_MAC
+        menu.addItem(1, "Show Folder in Finder", folder.isDirectory());
+#else
+        menu.addItem(1, "Show Folder", folder.isDirectory());
+#endif
+        menu.addItem(2, "Remove from Library (files stay on disk)");
+        menu.showMenuAsync(juce::PopupMenu::Options(),
+                           [safe = juce::Component::SafePointer<PatchLibraryPanel>(this), rootPath](int id) {
                                if (safe == nullptr || id == 0)
                                    return;
                                if (id == 1)
-                                   safe->addFolder();
-                               else if (id >= 300)
-                                   juce::File(safe->folders_[id - 300]).revealToUser();
-                               else if (id >= 200) {
-                                   safe->folders_.remove(id - 200);
+                                   juce::File(rootPath).revealToUser();
+                               else if (id == 2) {
+                                   const std::string leaf = juce::File(rootPath).getFileName().toStdString();
+                                   if (safe->model_.query.folderPrefix == leaf
+                                       || safe->model_.query.folderPrefix.rfind(leaf + "/", 0) == 0)
+                                       safe->model_.query.folderPrefix.clear();
+                                   safe->folders_.removeString(rootPath);
                                    safe->foldersChanged();
                                }
                            });
@@ -1332,20 +2634,9 @@ private:
     void foldersChanged()
     {
         store_.set(kFoldersKey, folders_.joinIntoString("\n"));
+        refreshSidebar();
         rescan();
         repaint();
-    }
-
-    void showSlotMenu()
-    {
-        juce::PopupMenu menu;
-        for (int s = 0; s < 4; ++s)
-            menu.addItem(1 + s, "Slot " + slotLetter(s));
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(slotButton_),
-                           [safe = juce::Component::SafePointer<PatchLibraryPanel>(this)](int id) {
-                               if (safe != nullptr && id > 0)
-                                   safe->openInSlot(id - 1);
-                           });
     }
 
     // A right-click on a file: as the original's (a slot per item for a patch, Load for a performance), without its
@@ -1363,6 +2654,7 @@ private:
                 menu.addItem(10 + s, "Open in Slot " + slotLetter(s), slotsOffered(e));
         menu.addSeparator();
         menu.addItem(2, e.path == auditioned_ ? "Stop Audition" : "Audition", ready && e.readable());
+        menu.addItem(5, "Store in Synth...", ready && e.readable());
         menu.addItem(3, model_.marks.favourite(e.path) ? "Remove the Star" : "Star");
         menu.addSeparator();
         menu.addItem(4, "Show the File");
@@ -1383,9 +2675,60 @@ private:
                 safe->toggleStar(at);
             else if (id == 4)
                 toFile(path).revealToUser();
+            else if (id == 5)
+                safe->promptStoreFileInSynth(safe->model_.entry(at));
             else if (id >= 10)
                 safe->openInSlot(id - 10);
         });
+    }
+
+    void promptStoreFileInSynth(const Entry& e)
+    {
+        if (host_.synth == nullptr || !host_.synth->ready() || !e.readable())
+            return;
+        const int maxBanks = e.performance ? SynthMemoryPane::kPerfBanks : SynthMemoryPane::kPatchBanks;
+        const int defBank = synthPane_ ? juce::jlimit(1, maxBanks, synthPane_->selectedBank() + 1) : 1;
+        const int defProg = synthPane_ && synthPane_->selectedProgram() >= 0 ? synthPane_->selectedProgram() + 1 : 1;
+
+        auto* w = new juce::AlertWindow("Store \"" + text(e.name()) + "\" in Synth",
+                                        "Choose the destination bank (1-" + juce::String(maxBanks) + ") and program (1-128):",
+                                        juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor("bank", juce::String(defBank), "Bank (1-" + juce::String(maxBanks) + "):");
+        w->addTextEditor("prog", juce::String(defProg), "Program (1-128):");
+        if (auto* ed = w->getTextEditor("bank"))
+            ed->setInputRestrictions(2, "0123456789");
+        if (auto* ed = w->getTextEditor("prog"))
+            ed->setInputRestrictions(3, "0123456789");
+        w->addButton("Store", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        w->enterModalState(true, juce::ModalCallbackFunction::create(
+            [safe = juce::Component::SafePointer<PatchLibraryPanel>(this), path = e.path, isPerf = e.performance, maxBanks, w](int r) {
+                if (!safe || r != 1 || safe->host_.synth == nullptr || !safe->host_.synth->ready())
+                    return;
+                const int bank = juce::jlimit(1, maxBanks, w->getTextEditorContents("bank").getIntValue()) - 1;
+                const int prog = juce::jlimit(1, SynthMemoryPane::kPrograms, w->getTextEditorContents("prog").getIntValue()) - 1;
+                juce::MemoryBlock mb;
+                const auto f = toFile(path);
+                if (!f.loadFileAsData(mb))
+                    return;
+                try {
+                    const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
+                    const auto loaded = g2::load({bytes, mb.getSize()}, {true});
+                    const std::string name = g2::edit::modularName(f.getFileNameWithoutExtension().toStdString());
+                    if (!isPerf && !loaded.isPerformance()) {
+                        const int slot = safe->host_.synth->boundSlot() >= 0 ? safe->host_.synth->boundSlot() : 0;
+                        safe->host_.synth->storePatchToBank(std::get<g2::Patch>(loaded.content), name, slot,
+                                                            static_cast<std::uint8_t>(bank), static_cast<std::uint8_t>(prog));
+                    } else if (isPerf && loaded.isPerformance()) {
+                        safe->host_.synth->storePerformanceToBank(std::get<g2::Performance>(loaded.content), name,
+                                                                  static_cast<std::uint8_t>(bank), static_cast<std::uint8_t>(prog));
+                    }
+                    safe->message_ = "Stored \"" + juce::String(name) + "\" in Bank " + juce::String(bank + 1)
+                                   + ", " + juce::String(prog + 1);
+                    safe->updateStatus();
+                } catch (const std::exception&) {
+                }
+            }), true);
     }
 
     LibraryHost host_;
@@ -1402,17 +2745,21 @@ private:
 
     juce::SharedResourcePointer<theme::LookAndFeel> lookAndFeel_;
     juce::TooltipWindow tooltips_{this, 600};
+    PatchLibrary::Tab activeTab_ = PatchLibrary::Tab::Disk;
+    SegmentedBar sourceSeg_{{"Disk", "Synth Patches", "Synth Perfs"}};
+    std::unique_ptr<SynthMemoryPane> synthPane_;
     SearchField search_;
-    juce::ComboBox type_, category_;
+    juce::TextButton clearSearch_{"x"};
+    SegmentedBar typeSeg_{{"All", "Patches", "Perfs"}};
     juce::TextButton modules_;
-    juce::ToggleButton starred_{"Starred"}, recent_{"Recently Opened"}, audioIn_{"Uses the Audio Inputs"},
-        fits_{"Voices Fit 4 DSPs"}, unreadable_{"Unreadable"};
+    std::unique_ptr<FacetSidebar> sidebar_;
+    juce::Viewport sidebarViewport_;
     Table table_;
     Detail detail_;
     juce::Label status_;
-    juce::TextButton foldersButton_{"Folders"}, rescan_{"Rescan"}, audition_{"Audition"}, slotButton_{"Open in Slot"},
-        open_{"Open"};
-    juce::ToggleButton onSelect_{"Audition on Select"};
+    juce::TextButton rescan_{"Rescan"}, audition_{"Audition"}, open_{"Open"};
+    SlotStrip slotStrip_;
+    juce::ToggleButton onSelect_{"Auto-Audition"};
     std::unique_ptr<juce::FileChooser> chooser_;
     // An empty library says where patches come from (asked for after hand testing). G2fresh ships none: Clavia's
     // banks are Clavia's (Nord no longer hosts them; the Internet Archive keeps the copy), the users' are theirs.
@@ -1430,7 +2777,7 @@ private:
 
     void updateEmptyLinks()
     {
-        const bool empty = model_.index.size() == 0 && !scanning_;
+        const bool empty = activeTab_ == PatchLibrary::Tab::Disk && model_.index.size() == 0 && !scanning_;
         for (juce::Component* c : std::initializer_list<juce::Component*>{&factoryLink_, &communityLink_, &showFolder_})
             c->setVisible(empty);
         showFolder_.setVisible(empty && !folders_.isEmpty());
@@ -1440,7 +2787,7 @@ private:
 // ---- The window ------------------------------------------------------------------------------------------------------------
 
 PatchLibrary::PatchLibrary(LibraryHost host, LibraryStore store)
-    : DocumentWindow("Patch Library", kBackground, DocumentWindow::closeButton),
+    : DocumentWindow("Patch Browser", kBackground, DocumentWindow::closeButton),
       panel_(std::make_unique<PatchLibraryPanel>(std::move(host), std::move(store)))
 {
     panel_->onClose = [this] { closeButtonPressed(); };
@@ -1456,11 +2803,11 @@ PatchLibrary::~PatchLibrary()
     clearContentComponent();
 }
 
-void PatchLibrary::open()
+void PatchLibrary::open(Tab tab)
 {
     setVisible(true);
     toFront(true);
-    panel_->opened();
+    panel_->opened(tab);
 }
 
 void PatchLibrary::closeButtonPressed()

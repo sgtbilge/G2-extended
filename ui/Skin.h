@@ -76,6 +76,10 @@ void setWheelEditsKnobs(bool on);
 enum class KnobDoubleClick { Morph, Reset, Nothing };
 KnobDoubleClick knobDoubleClick();
 void setKnobDoubleClick(KnobDoubleClick action);
+// Options > Knob Control (manual p125): Vertical (default), Circular, Horizontal.
+enum class KnobControlMode { Vertical, Circular, Horizontal };
+KnobControlMode knobControlMode();
+void setKnobControlMode(KnobControlMode mode);
 // Morphed parameters and the toolbar morph dials in the eight group colours,
 // a parameter showing the range of the focused group if it is in it, else of
 // its lowest group. The original shows the focused group only: red when the

@@ -48,6 +48,7 @@ public:
     bool synced() const override { return attached_ && synced_; }
     std::string statusLine() const override;
     const proto::SynthState& state() const override { return state_; }
+    std::uint64_t stateRevision() const override { return stateRevision_; }
 
     void restart() override;
     void resync() override;
@@ -68,6 +69,9 @@ public:
     void selectSlot(int slot) override;
     void loadFromFlash(int slot, u8 bank, u8 prog) override;
     void storeToFlash(int slot, u8 bank, u8 prog) override;
+    void deleteFromFlash(u8 type, u8 bank, u8 prog) override;
+    void deleteFlashBank(u8 type, u8 bank) override;
+    void dumpOne() override;
     void playNote(u8 note, bool on) override;
     void setSynthSettings(const proto::SynthSettings& settings) override;
     void edit(int slot, std::vector<proto::Molecule> molecules) override;
@@ -94,6 +98,7 @@ private:
     bool synced_ = false;
     std::string statusLine_;
     proto::SynthState state_;
+    std::uint64_t stateRevision_ = 0;
 };
 
 // Starts the bridge executable detached from this process (it outlives it).

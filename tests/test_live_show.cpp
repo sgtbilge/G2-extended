@@ -22,3 +22,11 @@ TEST_CASE("Showing the Live view starts the emulated G2, unless something else s
     // its own emulated G2 counts in the host: still this one, not another instance's
     CHECK(g2ui::liveShow(true, true, false, false, 1) == LiveShow::Start);
 }
+
+TEST_CASE("Live view is available with the Emulated G2 or a connected hardware/virtual G2", "[live]")
+{
+    CHECK_FALSE(g2ui::liveViewAvailable(false, false));
+    CHECK(g2ui::liveViewAvailable(true, false));
+    CHECK(g2ui::liveViewAvailable(false, true));
+    CHECK(g2ui::liveViewAvailable(true, true));
+}

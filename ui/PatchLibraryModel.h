@@ -11,11 +11,15 @@
 #pragma once
 
 #include "g2/edit.hpp"
+#include "g2/firmware.hpp"
 #include "g2/library.hpp"
+#include "g2/module_db.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <ctime>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -60,7 +64,7 @@ public:
     using Entry = g2::library::Entry;
     using SortKey = g2::library::SortKey;
 
-    enum class Column { Favourite = 1, Name, Type, Category, Voices, Modules, Load, Version, Date, Folder };
+    enum class Column { Favourite = 1, Name, Type, Category, Voices, Modules, Load, Firmware, Version, Date, Folder };
 
     g2::library::Index index;
     g2::library::Marks marks;
@@ -127,6 +131,7 @@ public:
         case Column::Voices: return SortKey::Voices;
         case Column::Modules: return SortKey::Modules;
         case Column::Load: return SortKey::Load;
+        case Column::Firmware: return SortKey::Firmware;
         case Column::Version: return SortKey::Version;
         case Column::Date: return SortKey::Date;
         case Column::Folder: return SortKey::Folder;
@@ -135,7 +140,8 @@ public:
     }
     static bool startsDescending(SortKey key)
     {
-        return key == SortKey::Date || key == SortKey::Modules || key == SortKey::Load || key == SortKey::Voices;
+        return key == SortKey::Date || key == SortKey::Modules || key == SortKey::Load || key == SortKey::Voices
+            || key == SortKey::Firmware;
     }
 
     // ---- Marks -----------------------------------------------------------------------------------------------------
@@ -153,6 +159,108 @@ public:
         marks.opened(path);
         if (query.recent || sortKey_ == SortKey::Recent)
             refresh();
+    }
+
+    // ---- Sidebar Facets (computed from indexed entries for 1-click navigation) ------------------------------------
+    struct FolderFacet {
+        std::string prefix; // e.g. "Factory Bank v2.00 Expressive" or "Factory Bank v2.00 Expressive/PatchBank1"
+        std::string label;  // leaf display name
+        int depth = 0;      // 0 = root library folder, 1 = direct bank/subfolder
+        int count = 0;
+    };
+    struct CategoryFacet {
+        int category = -1;  // 0..15
+        std::string name;
+        int count = 0;
+    };
+
+    std::vector<FolderFacet> folderFacets() const
+    {
+        std::map<std::string, int> counts;
+        for (const auto& e : index.entries()) {
+            if (!e.readable() || e.folder.empty())
+                continue;
+            const auto slash1 = e.folder.find('/');
+            const std::string root = slash1 == std::string::npos ? e.folder : e.folder.substr(0, slash1);
+            ++counts[root];
+            if (slash1 != std::string::npos) {
+                const auto slash2 = e.folder.find('/', slash1 + 1);
+                const std::string sub = slash2 == std::string::npos ? e.folder : e.folder.substr(0, slash2);
+                ++counts[sub];
+            }
+        }
+        std::vector<FolderFacet> out;
+        out.reserve(counts.size());
+        for (const auto& [prefix, cnt] : counts) {
+            const auto slash = prefix.find('/');
+            const int depth = slash == std::string::npos ? 0 : 1;
+            const std::string label = depth == 0 ? prefix : prefix.substr(slash + 1);
+            out.push_back({prefix, label, depth, cnt});
+        }
+        std::sort(out.begin(), out.end(), [](const FolderFacet& a, const FolderFacet& b) {
+            const auto ra = a.depth == 0 ? a.prefix : a.prefix.substr(0, a.prefix.find('/'));
+            const auto rb = b.depth == 0 ? b.prefix : b.prefix.substr(0, b.prefix.find('/'));
+            if (const int c = g2::library::compareNatural(ra, rb); c != 0)
+                return c < 0;
+            if (a.depth != b.depth)
+                return a.depth < b.depth;
+            return g2::library::compareNatural(a.label, b.label) < 0;
+        });
+        return out;
+    }
+
+    std::vector<CategoryFacet> categoryFacets() const
+    {
+        std::array<int, 16> counts{};
+        for (const auto& e : index.entries()) {
+            if (!e.readable() || e.performance || e.category >= 16)
+                continue;
+            if (!query.folderPrefix.empty()) {
+                const auto& f = e.folder;
+                const auto& p = query.folderPrefix;
+                if (f != p && !(f.size() > p.size() && f.compare(0, p.size(), p) == 0 && f[p.size()] == '/'))
+                    continue;
+            }
+            ++counts[e.category];
+        }
+        std::vector<CategoryFacet> out;
+        for (int c = 0; c < 16; ++c)
+            if (counts[static_cast<std::size_t>(c)] > 0)
+                out.push_back({c, g2::edit::categoryName(static_cast<std::uint8_t>(c)), counts[static_cast<std::size_t>(c)]});
+        std::sort(out.begin(), out.end(), [](const CategoryFacet& a, const CategoryFacet& b) {
+            return g2::library::compareNatural(a.name, b.name) < 0;
+        });
+        return out;
+    }
+
+    int readableCount() const { return static_cast<int>(index.size() - index.unreadableCount()); }
+    int starredCount() const
+    {
+        int n = 0;
+        for (const auto& e : index.entries())
+            if (e.readable() && marks.favourite(e.path))
+                ++n;
+        return n;
+    }
+    int recentCount() const
+    {
+        int n = 0;
+        for (const auto& e : index.entries())
+            if (e.readable() && marks.recentRank(e.path) >= 0)
+                ++n;
+        return n;
+    }
+    bool hasActiveFilters() const
+    {
+        return !query.text.empty() || !query.folderPrefix.empty() || query.type != g2::library::TypeFilter::All
+            || query.category >= 0 || !query.modules.empty() || query.audioIn || query.fitsUnexpanded
+            || query.customFirmwareOnly || query.polyAtOnly || query.relVelOnly || query.favourites
+            || query.recent || query.unreadable;
+    }
+    void clearFilters()
+    {
+        query = g2::library::Query{};
+        refresh();
     }
 
     // ---- Texts -------------------------------------------------------------------------------------------------------
@@ -192,6 +300,13 @@ public:
         case Column::Voices: return g2::library::voicesText(e);
         case Column::Modules: return std::to_string(e.moduleTotal());
         case Column::Load: return e.moduleTotal() == 0 ? std::string() : percent(e.voiceLoad());
+        case Column::Firmware: {
+            if (e.requiresCustomFirmware())
+                return g2::firmware::formatVersion(e.minFirmware);
+            if (e.recommendsCustomFirmware())
+                return g2::firmware::formatVersion(e.recFirmware) + "*";
+            return "Stock";
+        }
         case Column::Version: return std::to_string(e.version);
         case Column::Favourite: // a star, drawn
         case Column::Name:
@@ -246,6 +361,24 @@ public:
         }
         if (e.audioIn)
             lines.push_back("Listens to the G2's audio inputs");
+        if (e.requiresCustomFirmware()) {
+            std::string custom;
+            for (const auto& m : e.modules) {
+                if (const auto* def = g2::db::find(m.type); def != nullptr && def->minFirmware >= 200) {
+                    if (!custom.empty())
+                        custom += ", ";
+                    custom += def->shortName;
+                }
+            }
+            lines.push_back("Requires G2X+ firmware " + g2::firmware::formatVersion(e.minFirmware)
+                            + (custom.empty() ? std::string() : " (uses " + custom + ")"));
+        } else if (e.recommendsCustomFirmware()) {
+            lines.push_back("Stock OS compatible; enhanced on G2X+ " + g2::firmware::formatVersion(e.recFirmware)
+                            + " (per-voice PolyAT" + (e.usesRelVel ? " + Release Velocity" : "") + ")");
+        } else if (e.usesRelVel) {
+            lines.push_back("Stock OS (" + g2::firmware::formatVersion(g2::firmware::kStockFirmware)
+                            + "+) with Release Velocity");
+        }
         if (e.converted())
             lines.push_back("Format version " + std::to_string(e.version) + ": converted when it is opened");
         if (e.checksumBad)
