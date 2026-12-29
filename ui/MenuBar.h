@@ -1,7 +1,7 @@
 #pragma once
-// The menu bar (MainView::getMenuBarNames, getMenuForIndex): a streamlined 6-menu layout
-// (File, Edit, View, Patch, Synth, Settings) following macOS/Windows HIG ordering while keeping
-// every Clavia G2 and G2fresh command grouped intuitively. Plain C++.
+// The menu bar (MainView::getMenuBarNames, getMenuForIndex): a streamlined 7-menu layout
+// (File, Edit, View, Patch, Synth, Settings, Help) following macOS/Windows HIG ordering while
+// keeping every Clavia G2 and G2-extended command grouped intuitively. Plain C++.
 
 #include "MenuIds.h"
 
@@ -19,6 +19,7 @@ inline std::vector<std::string> names(bool synth)
     if (synth)
         n.push_back("Synth");
     n.push_back("Settings");
+    n.push_back("Help");
     return n;
 }
 
@@ -68,6 +69,8 @@ inline std::vector<int> items(const std::string& menu)
                 kDiagnosticsMenu};
     if (menu == "Diagnostics")
         return {kShowUsbLog, kFullUsbLog};
+    if (menu == "Help")
+        return {kModuleHelp, kQuickReference};
     return {};
 }
 

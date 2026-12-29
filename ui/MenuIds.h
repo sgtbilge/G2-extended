@@ -34,6 +34,8 @@ enum MenuId {
     // Opt-in deviations & classic options.
     kWheelEditsKnobs = 800, kDoubleClickMorph, kDoubleClickReset, kDoubleClickNothing, kShowLoadEstimate,
     kMorphGroupColours, kKnobModeVertical, kKnobModeCircular, kKnobModeHorizontal,
+    // In-app Help windows (Module Reference & Quick Reference / Shortcuts).
+    kModuleHelp = 820, kQuickReference,
 };
 
 // The Open Recent entries: as many as the list keeps (MainView: 12).

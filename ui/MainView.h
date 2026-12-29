@@ -8,6 +8,7 @@
 #include "AreaView.h"
 #include "EmulatorHost.h"
 #include "FocusKeys.h"
+#include "HelpWindow.h"
 #include "LiveView.h"
 #include "MidiOutputTarget.h"
 #include "SynthSync.h"
@@ -174,6 +175,8 @@ private:
     std::unique_ptr<ParameterPagesWindow> paramPages_;
     std::unique_ptr<PatchAdjusterWindow> adjuster_;
     std::unique_ptr<juce::DocumentWindow> notesWindow_;
+    std::unique_ptr<ModuleHelpWindow> moduleHelp_;
+    std::unique_ptr<QuickReferenceWindow> quickRef_;
     MidiOutputTarget* midiOut_ = nullptr;
     SynthSync* synth_ = nullptr;
     EmulatorHost* emulator_ = nullptr;
@@ -183,6 +186,8 @@ private:
     void showParameterPages(bool overview = false);
     void showAdjuster();
     void showNotesWindow();
+    void showModuleHelp(std::optional<std::uint8_t> typeId = std::nullopt);
+    void showQuickReference();
     std::unique_ptr<juce::Component> synthSettings_;
     void showSynthSettings();
     // A store the synth refused: the original's alert ("Flash Problem").

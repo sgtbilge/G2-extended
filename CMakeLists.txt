@@ -76,6 +76,7 @@ if(G2_BUILD_PLUGIN)
     ${PROJECT_SOURCE_DIR}/ui/MutatorWindow.cpp
     ${PROJECT_SOURCE_DIR}/ui/ParameterPagesWindow.cpp
     ${PROJECT_SOURCE_DIR}/ui/PatchAdjusterWindow.cpp
+    ${PROJECT_SOURCE_DIR}/ui/HelpWindow.cpp
     ${PROJECT_SOURCE_DIR}/ui/LiveView.cpp)
 
   add_subdirectory(plugin)

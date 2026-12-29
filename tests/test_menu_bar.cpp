@@ -1,5 +1,5 @@
-// The menu bar (MenuBar.h): streamlined 6-menu layout (File, Edit, Patch, View, Synth, Settings)
-// keeping every G2 and G2fresh command in one clear place with zero duplicates or orphans.
+// The menu bar (MenuBar.h): streamlined 7-menu layout (File, Edit, View, Patch, Synth, Settings, Help)
+// keeping every G2 and G2-extended command in one clear place with zero duplicates or orphans.
 #include <catch2/catch_test_macros.hpp>
 
 #include "LiveShow.h"
@@ -22,10 +22,10 @@ bool has(const std::vector<int>& items, int id)
 
 } // namespace
 
-TEST_CASE("The menu bar uses the streamlined 6-menu organization")
+TEST_CASE("The menu bar uses the streamlined 7-menu organization")
 {
-    CHECK(menubar::names(true) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Synth", "Settings"});
-    CHECK(menubar::names(false) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Settings"});
+    CHECK(menubar::names(true) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Synth", "Settings", "Help"});
+    CHECK(menubar::names(false) == std::vector<std::string>{"File", "Edit", "View", "Patch", "Settings", "Help"});
 }
 
 TEST_CASE("Each menu holds its own commands, and every command is in exactly one menu")
@@ -65,6 +65,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
           == std::vector<int>{kAudioSettings, kMidiOutOff, kSeparator, kKnobModeVertical, kWheelEditsKnobs,
                               kDoubleClickMorph, kSeparator, kDiagnosticsMenu});
     CHECK(items("Diagnostics") == std::vector<int>{kShowUsbLog, kFullUsbLog});
+    CHECK(items("Help") == std::vector<int>{kModuleHelp, kQuickReference});
 
     // Every leaf command appears in exactly one menu or submenu (and never Virtual G2)
     const std::set<int> all{kNew, kNewPerformance, kOpen, kNewToBase, kOpenToBase, kRecentBase, kPatchLibrary, kSave,
@@ -79,7 +80,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
                             kHostClock, kMixOut34, kEmulatorBufferBase, kEmulatorExpansion, kSynthDisconnect,
                             kSynthSettings, kSendPerformance, kSendPatchBase, kGetPatchBase, kGetPerformance, kSynthMemory,
                             kUnbind, kPerfModeToggle, kSendControllerSnapshot, kDumpOne, kShowUsbLog, kFullUsbLog,
-                            kDelete, kPasteParams};
+                            kModuleHelp, kQuickReference, kDelete, kPasteParams};
     std::map<int, int> seen;
     for (const auto& menu : menubar::names(true))
         for (const int id : items(menu))

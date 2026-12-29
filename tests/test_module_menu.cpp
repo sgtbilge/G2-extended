@@ -23,9 +23,9 @@ std::vector<std::string> labels(const std::vector<ModuleMenuItem>& items)
 TEST_CASE("module menu: the original's items in its order, then G2fresh's own")
 {
     const auto items = moduleMenu({});
-    // Global Assign needs the performance's knobs (not built yet), Help Clavia's text (not shipped).
+    // Global Assign is handled via Parameter Pages; Help opens G2-extended's own Module Reference.
     CHECK(labels(items) == std::vector<std::string>{"Cut", "Copy", "Paste", "Paste Params", "Rename...", "Assign",
-                                                    "Exclude From Mutation", "Delete", "-", "Replace With",
+                                                    "Exclude From Mutation", "Help...", "Delete", "-", "Replace With",
                                                     "Colour", "Duplicate"});
 }
 
@@ -45,6 +45,7 @@ TEST_CASE("module menu: what is enabled and ticked")
     CHECK_FALSE(find(ModuleMenuItem::Id::Paste).enabled);
     CHECK_FALSE(find(ModuleMenuItem::Id::PasteParams).enabled);
     CHECK(find(ModuleMenuItem::Id::Exclude).ticked);
+    CHECK_FALSE(find(ModuleMenuItem::Id::Help).enabled); // one module at a time
     CHECK_FALSE(find(ModuleMenuItem::Id::Rename).enabled); // one module at a time
     CHECK(find(ModuleMenuItem::Id::Cut).label == "Cut"); // the same labels for several modules
     s.clipboardFull = true;

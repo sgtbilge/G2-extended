@@ -357,6 +357,7 @@ MainView::MainView(PatchDocument& doc, bool standalone)
 
     for (auto* area : {&va_, &fx_}) {
         area->onStatus = [this](const juce::String& s) { setStatus(s); };
+        area->onShowModuleHelp = [this](std::uint8_t typeId) { showModuleHelp(typeId); };
         area->onActivated = [this](AreaView* a) {
             activeArea_ = a;
             // One selection at a time: clicking an area clears the other's.
@@ -456,6 +457,8 @@ MainView::~MainView()
     paramPages_.reset();
     adjuster_.reset();
     notesWindow_.reset();
+    moduleHelp_.reset();
+    quickRef_.reset();
     library_.reset(); // ends an audition while the synth is still there
     if (synth_ != nullptr) {
         synth_->removeChangeListener(this);
@@ -1040,6 +1043,15 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
     case kFullUsbLog:
         m.addItem(item(kFullUsbLog, "Full USB Log (includes patch data)", {}, true, SynthSync::fullUsbLog()));
         break;
+    // Help
+    case kModuleHelp:
+        m.addItem(item(kModuleHelp, "Module Reference...", "F1", true,
+                       moduleHelp_ != nullptr && moduleHelp_->isVisible()));
+        break;
+    case kQuickReference:
+        m.addItem(item(kQuickReference, "Quick Reference & Shortcuts...", kCmd + "/", true,
+                       quickRef_ != nullptr && quickRef_->isVisible()));
+        break;
     default: break;
     }
 }
@@ -1290,6 +1302,8 @@ void MainView::menuItemSelected(int id, int)
     case kPatchNotes: showNotesWindow(); break;
     case kParameterPages: showParameterPages(); break;
     case kPatchAdjuster: showAdjuster(); break;
+    case kModuleHelp: showModuleHelp(); break;
+    case kQuickReference: showQuickReference(); break;
     case kRandomize: randomize(false); break;
     case kMutate: randomize(true); break;
     case kMutator: showMutator(); break;
@@ -1425,6 +1439,38 @@ void MainView::showNotesWindow()
         notesWindow_ = makePatchNotesWindow(doc_);
     notesWindow_->setVisible(true);
     notesWindow_->toFront(true);
+}
+
+void MainView::showModuleHelp(std::optional<std::uint8_t> typeId)
+{
+    if (!typeId) {
+        if (auto* a = areaWithSelection(); a != nullptr && !a->selection().empty()) {
+            const auto loc = a == &va_ ? g2::Location::Va : g2::Location::Fx;
+            if (const auto* m = doc_.patch().area(loc).find(a->selection().front()))
+                typeId = m->type;
+        } else if (const auto f = doc_.focus(); f.location != g2::Location::Settings) {
+            if (const auto* m = doc_.patch().area(f.location).find(f.module))
+                typeId = m->type;
+        }
+    }
+    if (!moduleHelp_)
+        moduleHelp_ = std::make_unique<ModuleHelpWindow>();
+    if (typeId)
+        moduleHelp_->showModule(*typeId);
+    moduleHelp_->setVisible(true);
+    moduleHelp_->toFront(true);
+}
+
+void MainView::showQuickReference()
+{
+    if (quickRef_ != nullptr && quickRef_->isVisible() && quickRef_->isActiveWindow()) {
+        quickRef_->setVisible(false);
+        return;
+    }
+    if (!quickRef_)
+        quickRef_ = std::make_unique<QuickReferenceWindow>();
+    quickRef_->setVisible(true);
+    quickRef_->toFront(true);
 }
 
 void MainView::showVariationMenu(int varIndex, juce::Component* target)
@@ -2232,6 +2278,10 @@ bool MainView::keyPressed(const juce::KeyPress& key)
         return showMutator(), true;
     if (key == juce::KeyPress('3', cmd, 0))
         return showAdjuster(), true;
+    if (key == juce::KeyPress(juce::KeyPress::F1Key, 0, 0))
+        return showModuleHelp(), true;
+    if (key == juce::KeyPress('/', cmd, 0))
+        return showQuickReference(), true;
     if (key == juce::KeyPress('m', cmd, 0) && synth_ != nullptr && synth_->ready())
         return synth_->sendControllerSnapshot(), setStatus("Sent MIDI Controller Snapshot to synth MIDI OUT"), true;
     // 1 to 8 select the variation, A to D a performance's slot (CPatchView::InitializeShortcutKeys @000fafd8).

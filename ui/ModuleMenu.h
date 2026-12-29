@@ -1,9 +1,9 @@
 #pragma once
 // A module's pop-up menu, as Clavia's editor v1.62 has it (SMNU "Module"; CPanel::DoContextMenu @000bf466): Cut, Copy,
 // Paste, Paste Params, Rename, Assign, Global Assign, Exclude From Mutation (ticked for a module that is,
-// CModule::IsLocked), Help, Delete. Global Assign waits for the performance's knobs, and Help for text of G2fresh's
-// own (Clavia's cannot ship). G2fresh's own items follow: Replace With (the original's Replace button),
-// Colour (its toolbar's colour selector), Duplicate. Plain C++.
+// CModule::IsLocked), Help, Delete. Help opens G2-extended's own Module Reference (no Clavia text is shipped).
+// G2-extended's own items follow: Replace With (the original's Replace button), Colour (toolbar colour selector),
+// Duplicate. Plain C++.
 
 #include "g2/edit.hpp"
 #include "g2/module_db.hpp"
@@ -15,7 +15,7 @@
 namespace g2ui {
 
 struct ModuleMenuItem {
-    enum class Id { None, Cut, Copy, Paste, PasteParams, Rename, Assign, Exclude, Delete, Separator, Replace, Colour, Duplicate };
+    enum class Id { None, Cut, Copy, Paste, PasteParams, Rename, Assign, Exclude, Help, Delete, Separator, Replace, Colour, Duplicate };
     Id id = Id::None;
     std::string label;
     bool enabled = true;
@@ -39,6 +39,7 @@ inline std::vector<ModuleMenuItem> moduleMenu(const ModuleMenuState& s)
         {Id::Rename, "Rename...", !s.several},
         {Id::Assign, "Assign", !s.several},
         {Id::Exclude, "Exclude From Mutation", true, s.excluded},
+        {Id::Help, "Help...", !s.several},
         {Id::Delete, "Delete"},
         {Id::Separator, "-"},
         {Id::Replace, "Replace With", !s.several},

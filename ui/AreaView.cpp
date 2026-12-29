@@ -2002,6 +2002,9 @@ void AreaView::showModuleMenu(std::uint8_t module)
             self.pasteParams(clipboard());
         } else if (result == static_cast<int>(Id::Duplicate)) {
             self.duplicateSelection();
+        } else if (result == static_cast<int>(Id::Help)) {
+            if (const auto* mod = self.doc_.patch().area(loc).find(module); mod && self.onShowModuleHelp)
+                self.onShowModuleHelp(mod->type);
         } else if (result == static_cast<int>(Id::Delete)) {
             self.deleteSelected();
         }

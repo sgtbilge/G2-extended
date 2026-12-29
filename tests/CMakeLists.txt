@@ -73,6 +73,7 @@ add_executable(g2tests
   test_live_panel_layout.cpp
   test_hardware_panel.cpp
   test_classic_features.cpp
+  test_module_help.cpp
 )
 target_link_libraries(g2tests PRIVATE g2bridgelib g2engine g2clavia Catch2::Catch2WithMain) # g2proto and g2core come with it
 target_include_directories(g2tests PRIVATE ${PROJECT_SOURCE_DIR}/plugin/Source) # HostClock.h, AudioIo.h, Resampler.h (plain C++)

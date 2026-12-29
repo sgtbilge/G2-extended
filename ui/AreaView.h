@@ -72,6 +72,8 @@ public:
     std::function<void(juce::PopupMenu&)> addSynthItems;
     // The last MIDI CC the synth received (CPatch::GetLastUsedMidiController), for a parameter's MIDI Controller menu.
     std::function<std::optional<std::uint8_t>()> lastMidiCc;
+    // Right-click Module > Help...: opens the Module Reference window for this module type.
+    std::function<void(std::uint8_t typeId)> onShowModuleHelp;
     // The toolbar's colour (manual p60, p82): what new modules get; colourSelection paints the selected modules with one.
     void setNewModuleColour(std::uint8_t colour) { newModuleColour_ = colour; }
     void colourSelection(std::uint8_t colour);

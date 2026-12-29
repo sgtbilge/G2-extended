@@ -4,6 +4,8 @@
 
 A modern, native editor and emulator for the Clavia **Nord Modular G2 / G2X** (and augmented **G2X+ v2.00** firmware), for **macOS 11+ (Universal: Apple Silicon & Intel)**, **Windows 10+ (x64)**, and **Linux (x64)**. It runs as a stand-alone app and as a VST3/AU plugin.
 
+**Documentation:** **[User Guide](docs/USER_GUIDE.md)** · **[G2X+ v2.00 Custom Modules & PolyAT Reference](docs/G2X_MODULES.md)** · **[Releasing & Signing Guide](docs/RELEASING.md)** · In-app **Help > Module Reference (`F1`)** & **Quick Reference (`⌘/`)**
+
 ## What G2-extended Adds
 
 - **Augmented Firmware & New DSP Modules (`G2X+ v2.00`)**: Support in the module database, patch editor, load estimator, and emulator for 14 new custom DSP modules (WaveFold, TanhDrive, LPG, BitCrush, Diode303, Supersaw, SubOct, CombDamp, Z1Delay, RectMix, Euclidean, Turing, Maths, MathOps) and firmware-level **per-voice Polyphonic Aftertouch (PolyAT)** alongside **Release Velocity**.
@@ -134,7 +136,7 @@ G2-extended follows Clavia's Nord Modular G2 / G2X (OS 1.62) and Editor v1.62 cl
 
 **Key additions & differences in G2-extended**
 - **Augmented firmware (`G2X+ v2.00`)**: 14 custom DSP56367 modules in the module database/editor/load estimator, per-voice Polyphonic Aftertouch & Release Velocity support, firmware compatibility badges/header tags/guards, and custom `.nmg2` loading in the Emulated G2.
-- **Streamlined 6-menu layout**: `File | Edit | View | Patch | Synth | Settings` (replacing the original's `Setup`/`Tools`/`Window`/`Help` split while keeping classic shortcuts: `⌘B` Patch Library, `⌘F` Parameter Pages & Overview, `⇧⌘F` Find Module, `⌘3` Patch Adjuster, `⌘J` floating Textpad, `⌘L` Live View, `⌘G` Synth Settings, `⌘M` Send Controller Snapshot, `⌘1` Dump One, `⌘2` Patch Mutator, `⌘P` Patch Settings, `⌘R` Performance Settings, `⌘U` Upload Slot).
+- **Streamlined 7-menu layout**: `File | Edit | View | Patch | Synth | Settings | Help` (replacing the original's `Setup`/`Tools`/`Window`/`Help` split while keeping classic shortcuts: `⌘B` Patch Library, `⌘F` Parameter Pages & Overview, `⇧⌘F` Find Module, `⌘3` Patch Adjuster, `⌘J` floating Textpad, `⌘L` Live View, `⌘G` Synth Settings, `⌘M` Send Controller Snapshot, `⌘1` Dump One, `⌘2` Patch Mutator, `⌘P` Patch Settings, `⌘R` Performance Settings, `⌘U` Upload Slot, `F1` Module Reference, `⌘/` Quick Reference & Shortcuts).
 - **Unified Patch Library + Synth Memory (`⌘B`)**: Combines indexed Disk browsing (background cache, instant search, clickable facets, firmware filters, Spacebar audition, stars, recents, right-click `Store in Synth...`) with live `Synth Patches` and `Synth Perfs` flash bank management (Sort, Delete Program/Bank, Bank Import/Export).
 - **Parameter Pages & Overview (`⌘F`) & Patch Adjuster (`⌘3`)**: Interactive 5×3 encoder pages (`A1–E3`), 120-knob drag-to-reorganize Overview grid, Performance Global Parameter Pages (`0x1C`/`0x1D` live sync), MIDI CC auto-assignment, and 8-knob macro Patch Adjuster.
 - **Toolbar & patch canvas**: One-click 7-color + `H`/`S` Cable Strip on the toolbar, Cable Opacity (`100% / 75% / 50% / 25%`), optional animated cables, cable bend points, Zoom / Zoom to Fit, right-click cord menus, right-click Variation `1–8` & Patch Settings menus, `Type a Value...`, `Save Selection as Patch...` / `Insert Patch File...`, Performance Master Clock `BPM` + `Run`, and 4-bar visual Patch Load meters.
