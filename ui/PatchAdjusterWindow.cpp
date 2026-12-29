@@ -246,7 +246,7 @@ private:
         resetBtn_.setEnabled(dirty);
         commitBtn_.setEnabled(dirty);
         info_.setText(dirty ? "Relative macro offsets active (Variation " + juce::String(doc_.focusedVariation() + 1)
-                                  + ") — click Commit to keep & recenter"
+                                  + ") - click Commit to keep & recenter"
                             : "Drag knobs to sculpt " + juce::String(static_cast<int>(base_.entries.size()))
                                   + " parameters across Variation " + juce::String(doc_.focusedVariation() + 1),
                       juce::dontSendNotification);
