@@ -100,7 +100,11 @@ jobs:
             Linux)   asset=pluginval_Linux.zip;   bin=pluginval ;;
           esac
           curl -fsSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/$asset"
-          unzip -q pv.zip
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -Command "Expand-Archive -Force pv.zip ."
+          else
+            unzip -q pv.zip
+          fi
           run=""; [ "$RUNNER_OS" = Linux ] && run="xvfb-run -a"
           $run "./$bin" --strictness-level 5 --validate-in-process \
             --validate build/plugin/G2Editor_artefacts/Release/VST3/G2fresh.vst3
