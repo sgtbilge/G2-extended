@@ -493,4 +493,14 @@ void setShowLoadEstimate(bool on)
     userSettings().setValue("showLoadEstimate", on);
 }
 
+bool showG2xModules()
+{
+    return userSettings().getBoolValue("showG2xModules", false);
+}
+
+void setShowG2xModules(bool on)
+{
+    userSettings().setValue("showG2xModules", on);
+}
+
 } // namespace g2ui

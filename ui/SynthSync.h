@@ -63,6 +63,10 @@ public:
     // Connected and the synth fully read.
     bool ready() const { return link_ != nullptr && link_->synced(); }
     const g2::proto::SynthLink* link() const { return link_.get(); }
+    // Firmware version x 100 reported by the connected synth (0 if disconnected/unknown).
+    std::uint16_t firmwareVersion() const { return ready() ? link_->state().version.firmware : 0; }
+    // Whether the connected synth runs augmented G2X+ v2.00+ firmware supporting custom DSP modules.
+    bool supportsG2xModules() const { return firmwareVersion() >= g2::firmware::kG2xV200; }
     // "G2 V1.50", "Virtual G2", "Looking for a G2...", "Not connected".
     juce::String statusText() const;
 

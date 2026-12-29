@@ -441,6 +441,7 @@ MainView::MainView(PatchDocument& doc, bool standalone)
 
     setWantsKeyboardFocus(true);
     doc_.addChangeListener(this);
+    updateG2xModuleVisibility();
     updateToolbar();
     setZoom(static_cast<float>(userSettings().getDoubleValue("zoom", 1.0)), nullptr, std::nullopt, false);
 }
@@ -575,14 +576,30 @@ juce::String MainView::emulatorBufferName(int buffer) const
     return text;
 }
 
+bool MainView::effectiveShowG2xModules() const
+{
+    return showG2xModules() || (synth_ != nullptr && synth_->supportsG2xModules());
+}
+
+void MainView::updateG2xModuleVisibility()
+{
+    const bool show = effectiveShowG2xModules();
+    browser_.setIncludeG2xModules(show);
+    va_.setIncludeG2xModules(show);
+    fx_.setIncludeG2xModules(show);
+}
+
 void MainView::updateSynthStatus()
 {
     // Live view works with both the Emulated G2 and a hardware/virtual G2 (LiveShow.h).
     liveButton_.setEnabled(liveAvailable());
     if (liveMode_ && !liveAvailable())
         setLiveMode(false);
-    if (synth_ == nullptr)
+    if (synth_ == nullptr) {
+        updateG2xModuleVisibility();
         return;
+    }
+    updateG2xModuleVisibility();
     juce::String text = synth_->statusText();
     if (emulator_ != nullptr && emulator_->emulatorAvailable()) {
         const int others = emulator_->emulatorsInHost() - (emulator_->emulatorRunning() ? 1 : 0);
@@ -1020,6 +1037,9 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         m.addSubMenu("Double-Click on a Knob", doubleClick);
         break;
     }
+    case kShowG2xModules:
+        m.addItem(item(kShowG2xModules, "Show G2X+ v2.00 Modules (Preview)", {}, true, effectiveShowG2xModules()));
+        break;
     // Patch > Mutator & MIDI Controllers
     case kMutator: m.addItem(item(kMutator, "Patch Mutator...", kCmd + "2")); break;
     case kRandomize:
@@ -1097,6 +1117,18 @@ void MainView::menuItemSelected(int id, int)
     if (id == kShowLoadEstimate) {
         setShowLoadEstimate(!showLoadEstimate());
         updateLoad();
+        menuItemsChanged();
+        return;
+    }
+    if (id == kShowG2xModules) {
+        const bool next = !showG2xModules();
+        setShowG2xModules(next);
+        updateG2xModuleVisibility();
+        if (!next && synth_ != nullptr && synth_->supportsG2xModules())
+            setStatus("G2X+ v2.00 modules remain shown automatically while connected to a v2.00 synth");
+        else
+            setStatus(next ? juce::String("Showing preview G2X+ v2.00 custom modules (require unreleased v2.00 firmware)")
+                           : juce::String("Hiding preview G2X+ v2.00 modules (showing stock OS v1.62 modules only)"));
         menuItemsChanged();
         return;
     }

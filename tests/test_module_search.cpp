@@ -58,3 +58,13 @@ TEST_CASE("module search: only the modules the bar offers; nothing for nothing")
     CHECK(names("   ").empty());
     CHECK(names("zzzz").empty());
 }
+
+TEST_CASE("module search: G2X+ v2.00 custom modules are hidden when includeG2x is false")
+{
+    CHECK(searchModules("wavefold", false).empty());
+    CHECK(searchModules("diode303", false).empty());
+    CHECK_FALSE(searchModules("wavefold", true).empty());
+    CHECK_FALSE(searchModules("diode303", true).empty());
+    // Stock modules remain searchable either way
+    CHECK_FALSE(searchModules("oscb", false).empty());
+}

@@ -35,17 +35,23 @@ public:
     bool routeKey(const juce::KeyPress& key, bool repeat);
     // The search field (G2fresh's own, ModuleSearch.h): takes the keyboard, its text selected.
     void focusSearch();
+    // Show or hide G2X+ v2.00 custom modules (off by default on stock OS v1.62; enabled when a
+    // v2.00 synth connects or Settings > Show G2X+ v2.00 Modules is turned on).
+    void setIncludeG2xModules(bool include);
+    bool includeG2xModules() const { return includeG2x_; }
 
 private:
     class ModuleButton;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void showCategory(int index);
     // The defs of a category's modules, in the original toolbar's order.
-    static std::vector<const g2::db::ModuleDef*> categoryModules(int index);
+    static std::vector<const g2::db::ModuleDef*> categoryModules(int index, bool includeG2x);
     void showFocused();
     void showSearch(const juce::String& query);
     bool searching() const { return search_.getText().trim().isNotEmpty(); }
     void focusButton(const ModuleButton* b);
+
+    bool includeG2x_ = false;
 
     juce::TabbedButtonBar tabs_{juce::TabbedButtonBar::TabsAtTop};
     // The module buttons scroll horizontally when they don't fit.

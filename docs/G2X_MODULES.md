@@ -1,12 +1,10 @@
-# G2X+ v2.00 Custom Module & Expressive Firmware Reference
+# G2X+ v2.00 Custom Module & Expressive Firmware Reference *(Preview)*
 
-This manual documents all **14 native Motorola DSP56367 modules** and **expressive controller extensions** introduced by the augmented **G2X+ v2.00** firmware (built with the companion `G2-firmware-research` SDK and supported natively in **G2-extended**).
+> **Availability Status:** The experimental **G2X+ v2.00** firmware extensions documented here are **not publicly released yet** pending discussion with Clavia DMI AB. No Clavia firmware binaries are ever distributed by this project.
+>
+> Today, **G2-extended** works out of the box with Clavia's official **Nord Modular G2 OS v1.62** (real USB hardware and Emulated G2), and hides these 14 preview modules from the Module Bar by default so stock users cannot accidentally drop unplayable modules into a patch. You can preview them in the editor via **Settings > Show G2X+ v2.00 Modules (Preview)** (or press **`F1`** to browse Module Reference); they also unlock automatically whenever a `v2.00` synth or emulator connects.
 
-> **Firmware Requirement:** All 14 custom modules run natively on the Nord Modular G2/G2X DSP56367 hardware and in G2-extended's Emulated G2 when running **G2X+ v2.00** firmware (`OS Version v2.00 / 0x00C8`). Stock OS v1.62 synths cannot load patches containing custom modules; G2-extended marks these patches with a **`v2.00`** badge and warns before upload.
->
-> All 14 modules use dynamic signal bandwidth (24 kHz control rate by default; automatically uprated to 96 kHz audio rate when patched with audio signals, matching stock G2 rules) and work in both the **Voice Area** and **FX Area**.
->
-> In **G2-extended**, press **`F1`** (or right-click any module → **`Help...`**) to inspect any module's reference sheet right inside the editor.
+This reference documents all **14 native Motorola DSP56367 modules** and **expressive controller extensions** designed for the experimental **G2X+ v2.00** firmware (`OS Version v2.00 / 0x00C8`). All 14 modules use dynamic signal bandwidth (24 kHz control rate by default; automatically uprated to 96 kHz audio rate when patched with audio signals, matching stock G2 rules) and work in both the **Voice Area** and **FX Area**.
 
 ---
 

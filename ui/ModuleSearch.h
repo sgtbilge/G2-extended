@@ -7,6 +7,7 @@
 // holds them all, then the long name, then the description; within each, the module bar's order (group, then the
 // original toolbar's slot, then the name).
 
+#include "g2/firmware.hpp"
 #include "g2/module_db.hpp"
 
 #include <algorithm>
@@ -18,7 +19,7 @@
 
 namespace g2ui {
 
-inline std::vector<const g2::db::ModuleDef*> searchModules(const std::string& query)
+inline std::vector<const g2::db::ModuleDef*> searchModules(const std::string& query, bool includeG2x = true)
 {
     auto lower = [](std::string s) {
         std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -42,6 +43,8 @@ inline std::vector<const g2::db::ModuleDef*> searchModules(const std::string& qu
     std::vector<Hit> hits;
     for (const auto& def : g2::db::modules()) {
         if (!def.selectable || def.kind != g2::db::ModuleKind::Module)
+            continue;
+        if (!includeG2x && def.minFirmware >= g2::firmware::kG2xV200)
             continue;
         const auto shortName = lower(def.shortName ? def.shortName : "");
         const auto names = shortName + " " + lower(def.longName ? def.longName : "");

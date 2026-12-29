@@ -15,6 +15,7 @@
 #include "SpecialControls.h"
 
 #include "g2/edit.hpp"
+#include "g2/firmware.hpp"
 #include "g2/param_text.hpp"
 #include "g2/replace.hpp"
 #include "g2/special.hpp"
@@ -1935,8 +1936,13 @@ void AreaView::showModuleMenu(std::uint8_t module)
     }
     // Replace: the modules of the same group, as the original's Replace button offers.
     juce::PopupMenu replace;
-    for (const auto& item : g2::replace::menu(m->type, location_))
+    for (const auto& item : g2::replace::menu(m->type, location_)) {
+        if (!includeG2x_ && item.type != m->type) {
+            if (const auto* rdef = g2::db::find(item.type); rdef && rdef->minFirmware >= g2::firmware::kG2xV200)
+                continue;
+        }
         replace.addItem(kReplaceBase + item.type, item.label, item.enabled, item.type == m->type);
+    }
     juce::PopupMenu menu;
     for (const auto& item : moduleMenu({!clipboard().empty(), m->locked, many})) {
         if (item.id == Id::Separator)

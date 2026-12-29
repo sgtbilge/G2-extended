@@ -76,6 +76,7 @@ public:
     std::function<void(std::uint8_t typeId)> onShowModuleHelp;
     // The toolbar's colour (manual p60, p82): what new modules get; colourSelection paints the selected modules with one.
     void setNewModuleColour(std::uint8_t colour) { newModuleColour_ = colour; }
+    void setIncludeG2xModules(bool include) { includeG2x_ = include; }
     void colourSelection(std::uint8_t colour);
     // F5-F8 held: the hint boxes over every parameter (HintOverlay.h); None takes them down.
     void setHintMode(HintMode mode);
@@ -284,6 +285,7 @@ private:
     int minWidth_ = 0, minHeight_ = 0;
     std::uint8_t touched_ = 0;
     juce::uint32 touchTime_ = 0;
+    bool includeG2x_ = false;
 };
 
 } // namespace g2ui

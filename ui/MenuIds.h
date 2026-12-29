@@ -33,7 +33,7 @@ enum MenuId {
     kPerfModeToggle = 760, kSendControllerSnapshot, kDumpOne,
     // Opt-in deviations & classic options.
     kWheelEditsKnobs = 800, kDoubleClickMorph, kDoubleClickReset, kDoubleClickNothing, kShowLoadEstimate,
-    kMorphGroupColours, kKnobModeVertical, kKnobModeCircular, kKnobModeHorizontal,
+    kMorphGroupColours, kKnobModeVertical, kKnobModeCircular, kKnobModeHorizontal, kShowG2xModules,
     // In-app Help windows (Module Reference & Quick Reference / Shortcuts).
     kModuleHelp = 820, kQuickReference,
 };

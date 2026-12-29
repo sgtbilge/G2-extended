@@ -66,6 +66,7 @@ inline std::vector<int> items(const std::string& menu)
     if (menu == "Settings")
         return {kAudioSettings, kMidiOutOff, kSeparator,
                 kKnobModeVertical, kWheelEditsKnobs, kDoubleClickMorph, kSeparator,
+                kShowG2xModules, kSeparator,
                 kDiagnosticsMenu};
     if (menu == "Diagnostics")
         return {kShowUsbLog, kFullUsbLog};

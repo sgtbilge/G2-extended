@@ -2,6 +2,7 @@
 
 #include "ModuleSearch.h"
 
+#include "g2/firmware.hpp"
 #include "g2/module_db.hpp"
 
 namespace g2ui {
@@ -86,13 +87,14 @@ private:
 
 namespace {
 
-std::vector<int> moduleCounts()
+std::vector<int> moduleCounts(bool includeG2x)
 {
     std::vector<int> counts;
     for (std::size_t c = 0; c < g2::db::categories().size(); ++c) {
         int n = 0;
         for (const auto& def : g2::db::modules())
-            if (def.selectable && def.kind == g2::db::ModuleKind::Module && def.category == static_cast<int>(c))
+            if (def.selectable && def.kind == g2::db::ModuleKind::Module && def.category == static_cast<int>(c)
+                && (includeG2x || def.minFirmware < g2::firmware::kG2xV200))
                 ++n;
         counts.push_back(n);
     }
@@ -101,7 +103,7 @@ std::vector<int> moduleCounts()
 
 } // namespace
 
-ModuleBrowser::ModuleBrowser() : keys_(moduleCounts())
+ModuleBrowser::ModuleBrowser() : keys_(moduleCounts(false))
 {
     for (const auto& c : g2::db::categories())
         tabs_.addTab(c.name, juce::Colour(c.r, c.g, c.b), -1);
@@ -158,10 +160,24 @@ void ModuleBrowser::focusSearch()
     search_.selectAll();
 }
 
+void ModuleBrowser::setIncludeG2xModules(bool include)
+{
+    if (includeG2x_ == include)
+        return;
+    includeG2x_ = include;
+    const int cur = tabs_.getCurrentTabIndex();
+    keys_ = ModuleBarKeys(moduleCounts(includeG2x_));
+    keys_.setGroup(cur);
+    if (searching())
+        showSearch(search_.getText());
+    else
+        showCategory(cur);
+}
+
 void ModuleBrowser::showSearch(const juce::String& query)
 {
     buttons_.clear();
-    for (const auto* def : searchModules(query.toStdString()))
+    for (const auto* def : searchModules(query.toStdString(), includeG2x_))
         stripContent_.addAndMakeVisible(buttons_.add(new ModuleButton(*this, *def)));
     strip_.setViewPosition(0, 0);
     resized();
@@ -223,13 +239,14 @@ void ModuleBrowser::showFocused()
     }
 }
 
-std::vector<const g2::db::ModuleDef*> ModuleBrowser::categoryModules(int index)
+std::vector<const g2::db::ModuleDef*> ModuleBrowser::categoryModules(int index, bool includeG2x)
 {
     // In the original editor's toolbar order, which groups families together
     // (OscA, OscB, OscC, OscD, ...); by name for any module without a slot.
     std::vector<const g2::db::ModuleDef*> defs;
     for (const auto& def : g2::db::modules())
-        if (def.selectable && def.kind == g2::db::ModuleKind::Module && def.category == index)
+        if (def.selectable && def.kind == g2::db::ModuleKind::Module && def.category == index
+            && (includeG2x || def.minFirmware < g2::firmware::kG2xV200))
             defs.push_back(&def);
     std::sort(defs.begin(), defs.end(), [](const auto* a, const auto* b) {
         if (a->browserOrder != b->browserOrder)
@@ -242,7 +259,7 @@ std::vector<const g2::db::ModuleDef*> ModuleBrowser::categoryModules(int index)
 void ModuleBrowser::showCategory(int index)
 {
     buttons_.clear();
-    for (const auto* def : categoryModules(index))
+    for (const auto* def : categoryModules(index, includeG2x_))
         stripContent_.addAndMakeVisible(buttons_.add(new ModuleButton(*this, *def)));
     keys_.setGroup(index);
     strip_.setViewPosition(0, 0);

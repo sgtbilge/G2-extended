@@ -1,6 +1,10 @@
 # G2-extended (G2fresh Spinoff)
 
-> **Spinoff Notice:** **G2-extended** is a spinoff of [r0main-f/G2fresh](https://github.com/r0main-f/G2fresh), built with the goal of developing **augmented Nord Modular G2 / G2X firmware** (`G2X+ v2.00`) featuring new DSP modules and expressive capabilities—while remaining compatible with stock Nord Modular G2 OS v1.62 hardware and emulation. All credit for the original reverse-engineering, core editor, USB protocol, and full-machine G2 emulator belongs to the upstream **G2fresh** project (and Bruno Verhue's open-source editor).
+> **Spinoff & Firmware Status Notice:** **G2-extended** is a spinoff of [r0main-f/G2fresh](https://github.com/r0main-f/G2fresh) built with the goal of supporting **augmented Nord Modular G2 / G2X firmware** (`G2X+ v2.00`) alongside rich classic editor workflows — while working out of the box today with Clavia's official **Nord Modular G2 OS v1.62** on real hardware and in the built-in Emulated G2.
+>
+> **Important:** The experimental `G2X+ v2.00` firmware extensions (14 custom DSP modules + per-voice PolyAT) are **not publicly released yet** pending discussion with Clavia DMI AB. No Clavia firmware binaries are ever distributed. By default, the 14 preview modules are hidden from the Module Bar so stock OS v1.62 users never accidentally place unplayable modules (they unlock automatically if a `v2.00` synth connects, or via **Settings > Show G2X+ v2.00 Modules (Preview)**).
+>
+> All credit for the original reverse-engineering, core editor, USB protocol, and full-machine G2 emulator belongs to upstream **G2fresh** (and Bruno Verhue's open-source editor).
 
 A modern, native editor and emulator for the Clavia **Nord Modular G2 / G2X** (and augmented **G2X+ v2.00** firmware), for **macOS 11+ (Universal: Apple Silicon & Intel)**, **Windows 10+ (x64)**, and **Linux (x64)**. It runs as a stand-alone app and as a VST3/AU plugin.
 
@@ -8,13 +12,17 @@ A modern, native editor and emulator for the Clavia **Nord Modular G2 / G2X** (a
 
 ## What G2-extended Adds
 
-- **Augmented Firmware & New DSP Modules (`G2X+ v2.00`)**: Support in the module database, patch editor, load estimator, and emulator for 14 new custom DSP modules (WaveFold, TanhDrive, LPG, BitCrush, Diode303, Supersaw, SubOct, CombDamp, Z1Delay, RectMix, Euclidean, Turing, Maths, MathOps) and firmware-level **per-voice Polyphonic Aftertouch (PolyAT)** alongside **Release Velocity**.
-- **Patch Firmware Compatibility Tracking & Guards**: Automatic detection of minimum/recommended firmware requirements (`Stock` vs `v2.00` custom modules vs `v2.00*` PolyAT stock-compatible), header metadata tags, Patch Browser badges/filters, and pre-upload guards when talking to stock hardware.
-- **Live View Hardware Sync & Expressive Telemetry**: Playable G2X front panel and 61-key keyboard synced with both the Emulated G2 and real USB G2/G2X hardware, with per-key velocity and high-contrast PolyAT / Channel AT pressure indicators.
+### Available Today on Stock Nord Modular G2 OS v1.62 (Hardware & Emulated G2)
 - **Classic G2 Editor Workflows & Modernized UI**:
   - Unified **Patch Browser (`⌘B` / `Ctrl+B`)** combining a 3-pane Disk Library (instant search, clickable facets, firmware filters, Spacebar audition) with **Synth Patches** & **Synth Perfs** flash memory (Load, Store, Delete, Sort, Bank Import/Export).
   - **Parameter Pages & Overview (`⌘F` / `Ctrl+F`)** with 5×3 front-panel encoders, 120-knob drag-to-reorganize Overview grid, Global Parameter Pages for Performances, and MIDI CC auto-assignment.
-  - **Patch Adjuster (`⌘3` / `Ctrl+3`)** 8-knob macro sculpting, **DXRouter** 32-algorithm FM diagrams, non-modal floating **Textpad (`⌘J`)**, one-click toolbar cable controls, right-click Variation & Patch Settings menus, and selectable Knob Control modes (`Vertical / Circular / Horizontal`).
+  - **Patch Adjuster (`⌘3` / `Ctrl+3`)** 8-knob macro sculpting, **DXRouter** 32-algorithm FM diagrams, non-modal floating **Textpad (`⌘J`)**, one-click toolbar cable controls (`H`/`S`), right-click Variation & Patch Settings menus, and selectable Knob Control modes (`Vertical / Circular / Horizontal`).
+  - **In-App Help**: Searchable **Module Reference (`F1` / right-click `Help...`)** covering every jack, signal rate, and parameter range, plus **Quick Reference & Shortcuts (`⌘/`)**.
+- **Live View Hardware Sync & Expressive Telemetry**: Playable G2X front panel and 61-key keyboard synced with both the Emulated G2 and real USB G2/G2X hardware, with per-key velocity and high-contrast aftertouch pressure indicators, plus full **Release Velocity** support.
+
+### Preview Support for Experimental G2X+ v2.00 Firmware *(Unreleased — Pending Discussion with Clavia)*
+- **14 Custom DSP Modules & Per-Voice PolyAT**: Editor database, load estimator, and emulator hooks for 14 custom DSP56367 modules (WaveFold, TanhDrive, LPG, BitCrush, Diode303, Supersaw, SubOct, CombDamp, Z1Delay, RectMix, Euclidean, Turing, Maths, MathOps) and firmware-level per-voice Polyphonic Aftertouch — hidden by default via **Settings > Show G2X+ v2.00 Modules (Preview)** until a `v2.00` synth connects.
+- **Patch Firmware Compatibility Tracking & Guards**: Automatic detection of minimum/recommended firmware (`Stock`, `v2.00`, `v2.00*`), header metadata tags, Patch Browser badges/filters, and pre-upload guards when talking to stock OS v1.62 hardware.
 
 ---
 
@@ -131,6 +139,7 @@ G2-extended follows Clavia's Nord Modular G2 / G2X (OS 1.62) and Editor v1.62 cl
 | Knob Control | Settings > Knob Control | Vertical (Circular and Horizontal available) |
 | Mouse Wheel Edits Knobs | Settings | Off: the wheel scrolls |
 | Double-Click on a Knob | Settings | Drag morph range (`Reset to Default` and `Nothing` available) |
+| Show G2X+ v2.00 Modules (Preview) | Settings | Off: hides unreleased v2.00 modules (auto-shown on v2.00 synths) |
 | Show Load Estimate Offline | View | Off: `--` until a synth reports |
 | Morph Groups in Eight Colours | View | Off: focused morph group in red, others in blue |
 

@@ -1,8 +1,8 @@
 # G2-extended User Guide
 
-**G2-extended** is a cross-platform stand-alone app and VST3/AU plugin for editing, performing, and emulating the Clavia **Nord Modular G2 / G2X** — supporting both **stock OS v1.62** and augmented **G2X+ v2.00** firmware (14 new native DSP56367 modules + true per-voice Polyphonic Aftertouch).
+**G2-extended** is a cross-platform stand-alone app and VST3/AU plugin for editing, performing, and emulating the Clavia **Nord Modular G2 / G2X**. Today it runs out of the box on Clavia's official **Nord Modular G2 OS v1.62** (real USB hardware and the built-in Emulated G2), and also carries preview support for experimental **G2X+ v2.00** firmware extensions (currently unreleased pending discussion with Clavia DMI AB).
 
-For full specifications of the 14 custom DSP modules and expressive firmware extensions, see **[G2X+ v2.00 Module Reference](G2X_MODULES.md)**.
+For preview specifications of the 14 experimental custom DSP modules and PolyAT extensions, see **[G2X+ v2.00 Module Reference (Preview)](G2X_MODULES.md)**.
 
 ---
 
@@ -47,7 +47,7 @@ G2-extended uses a clean 7-menu bar (`File | Edit | View | Patch | Synth | Setti
 - **View:** **Live (`⌘L`)**, Zoom (`⌘=`, `⌘-`, `⌘0`, `⇧⌘0` Zoom to Fit), Cable visibility/style/opacity/animation, **Classic Look**, Morph Group Colours, Show Load Estimate Offline.
 - **Patch:** Patch Settings (`⌘P`), floating **Patch Notes / Textpad (`⌘J`)**, Rename, Performance Settings (`⌘R`), **Parameter Pages & Overview (`⌘F`)**, **Patch Adjuster (`⌘3`)**, Copy Variation, Recall Init, **Patch Mutator (`⌘2`)**, Randomize / Mutate, Insert Patch File, Delete Unused Modules, Remove Cable Bend Points, and **MIDI Controllers** auto-assign / deassign.
 - **Synth:** Connect to G2/G2X (USB) or Emulated G2, Disconnect, Send/Get Patch & Performance, Live Editing bind/unbind, **Performance Mode** toggle, **Synth Memory (Banks)**, **Synth Settings (`⌘G`)**, **Send Controller Snapshot (`⌘M`)**, **Dump One (`⌘1`)**, and **Emulated G2** options (Choose G2 OS, Buffer, Voice Expansion Board, Follow Host Tempo, Mix Out 3/4).
-- **Settings:** Audio/MIDI Settings (stand-alone), Forward MIDI to Hardware G2, **Knob Control** (`Vertical | Circular | Horizontal`), Mouse Wheel Edits Knobs, Double-Click on a Knob (`Morph | Reset | Nothing`), and **Diagnostics** (`Show USB Log` / `Full USB Log`).
+- **Settings:** Audio/MIDI Settings (stand-alone), Forward MIDI to Hardware G2, **Knob Control** (`Vertical | Circular | Horizontal`), Mouse Wheel Edits Knobs, Double-Click on a Knob (`Morph | Reset | Nothing`), **Show G2X+ v2.00 Modules (Preview)** (off by default on stock OS v1.62; auto-enabled if a `v2.00` synth connects), and **Diagnostics** (`Show USB Log` / `Full USB Log`).
 - **Help:** **Module Reference (`F1`)** and **Quick Reference & Shortcuts (`⌘/`)**.
 
 ### Toolbar & Status Bar Highlights

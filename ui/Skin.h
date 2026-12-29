@@ -91,6 +91,11 @@ void setMorphGroupColours(bool on);
 // original shows "--" until the synth reports, CTBWindow::SetupLoadMeter).
 bool showLoadEstimate();
 void setShowLoadEstimate(bool on);
+// Show the 14 experimental G2X+ v2.00 custom DSP modules in the module bar,
+// search, and Replace With menus (off by default on stock OS v1.62; also
+// enabled automatically whenever a v2.00 hardware or emulated synth connects).
+bool showG2xModules();
+void setShowG2xModules(bool on);
 
 struct PanelDef {
     int resId = 0;

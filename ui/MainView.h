@@ -194,6 +194,8 @@ private:
     void showFlashProblem(const juce::String& text);
     juce::Label synthStatus_;
     void updateSynthStatus();
+    bool effectiveShowG2xModules() const;
+    void updateG2xModuleVisibility();
     juce::String emulatorBufferName(int buffer) const;
     // The computer test's result, and the question whether to fit the voice expansion board.
     void offerExpansion(const ExpansionTest& t);

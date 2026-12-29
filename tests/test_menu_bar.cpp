@@ -60,10 +60,10 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
           == std::vector<int>{kEmulatorFirmware, kSeparator, kEmulatorBufferBase, kEmulatorExpansion, kSeparator,
                               kHostClock, kMixOut34});
 
-    // Settings consolidates Audio/MIDI, knob control mode, editor controls, and USB diagnostics
+    // Settings consolidates Audio/MIDI, knob control mode, editor controls, preview module toggle, and USB diagnostics
     CHECK(items("Settings")
           == std::vector<int>{kAudioSettings, kMidiOutOff, kSeparator, kKnobModeVertical, kWheelEditsKnobs,
-                              kDoubleClickMorph, kSeparator, kDiagnosticsMenu});
+                              kDoubleClickMorph, kSeparator, kShowG2xModules, kSeparator, kDiagnosticsMenu});
     CHECK(items("Diagnostics") == std::vector<int>{kShowUsbLog, kFullUsbLog});
     CHECK(items("Help") == std::vector<int>{kModuleHelp, kQuickReference});
 
@@ -80,7 +80,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
                             kHostClock, kMixOut34, kEmulatorBufferBase, kEmulatorExpansion, kSynthDisconnect,
                             kSynthSettings, kSendPerformance, kSendPatchBase, kGetPatchBase, kGetPerformance, kSynthMemory,
                             kUnbind, kPerfModeToggle, kSendControllerSnapshot, kDumpOne, kShowUsbLog, kFullUsbLog,
-                            kModuleHelp, kQuickReference, kDelete, kPasteParams};
+                            kModuleHelp, kQuickReference, kShowG2xModules, kDelete, kPasteParams};
     std::map<int, int> seen;
     for (const auto& menu : menubar::names(true))
         for (const int id : items(menu))

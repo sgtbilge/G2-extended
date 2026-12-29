@@ -166,9 +166,9 @@ inline ModuleHelpDoc formatModuleHelp(const g2::db::ModuleDef& def)
         doc.category = "Utility";
     doc.requiresCustomFirmware = def.minFirmware >= g2::firmware::kG2xV200;
     if (doc.requiresCustomFirmware)
-        doc.firmwareBadge = "G2X+ " + g2::firmware::formatVersion(def.minFirmware) + " Required";
+        doc.firmwareBadge = "G2X+ " + g2::firmware::formatVersion(def.minFirmware) + " (Preview / Unreleased)";
     else if (def.typeId == 30) // Device module: Aftertouch jack gets per-voice PolyAT on G2X+ v2.00
-        doc.firmwareBadge = "Stock OS (PolyAT enhanced on G2X+ v2.00)";
+        doc.firmwareBadge = "Stock OS (PolyAT preview on G2X+ v2.00)";
     else
         doc.firmwareBadge = "Stock OS (v1.40+)";
     doc.areasText = detail::areasAllowedText(def.contexts);
@@ -297,10 +297,13 @@ inline std::vector<QuickRefSection> quickReferenceSections(bool isMac)
 
     std::ostringstream g2x;
     g2x
-        << "G2X+ v2.00 CUSTOM DSP56367 MODULES (14 Modules)\n"
-        << "Require augmented G2X+ v2.00 firmware (flashed to hardware or loaded via\n"
-        << "Synth > Emulated G2 > Choose G2 OS...). Press F1 on any placed module for\n"
-        << "full jack, parameter, and range details.\n\n"
+        << "G2X+ v2.00 CUSTOM DSP56367 MODULES (14 Modules - Preview / Unreleased Firmware)\n"
+        << "NOTE: Today, G2-extended runs on Clavia's official Nord Modular G2 OS v1.62.\n"
+        << "The augmented G2X+ v2.00 firmware extensions are NOT publicly released yet\n"
+        << "(pending discussion with Clavia), and no Clavia binaries are ever distributed.\n"
+        << "These 14 modules are hidden by default on stock OS v1.62; enable\n"
+        << "Settings > Show G2X+ v2.00 Modules (Preview) to inspect them, or connect a\n"
+        << "v2.00 synth/emulator to unlock them automatically.\n\n"
         << "SHAPERS & DYNAMICS\n"
         << "  WaveFold  (ID  2)  3-pass West-Coast triangle wavefolder (In -> Out; Fold, Bias)\n"
         << "  TanhDrive (ID 14)  Cubic soft-clipping saturator x - x^3/3 (In -> Out; Drive)\n"
