@@ -30,7 +30,7 @@ A modern, native editor and emulator for the Clavia **Nord Modular G2 / G2X** (a
 
 Clavia's last editor (v1.62) is a 32-bit Carbon app on the Mac and depends on a proprietary kernel driver on Windows, so it no longer runs on current systems. G2fresh is a rewrite. Ghidra analysis of the original editor serves as the specification, cross-checked against Bruno Verhue's open-source editor.
 
-**Status:** `v2.0.1` (based on upstream G2fresh 0.14.1), extended for augmented G2X+ v2.00 firmware and tested against real Nord Modular G2 / G2X hardware over USB as well as the built-in **Emulated G2**. It opens, edits and saves G2 patches and performances; every public G2 file we know of loads (5,589 files from Clavia's banks and the community archives). Without a G2, the Emulated G2 runs the G2's own operating system (from Clavia's free OS update, which you download yourself, or your own augmented firmware build) inside the app or DAW plugin: see "Playing without a G2" below.
+**Status:** `v2.0.2` (based on upstream G2fresh 0.14.1), extended for augmented G2X+ v2.00 firmware and tested against real Nord Modular G2 / G2X hardware over USB as well as the built-in **Emulated G2**. It opens, edits and saves G2 patches and performances; every public G2 file we know of loads (5,589 files from Clavia's banks and the community archives). Without a G2, the Emulated G2 runs the G2's own operating system (from Clavia's free OS update, which you download yourself, or your own augmented firmware build) inside the app or DAW plugin: see "Playing without a G2" below.
 
 ## Layout
 
