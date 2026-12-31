@@ -33,6 +33,7 @@ namespace g2ui {
 
 class MainView : public juce::Component,
                  public juce::DragAndDropContainer,
+                 public juce::FileDragAndDropTarget,
                  public juce::MenuBarModel,
                  private juce::ChangeListener {
 public:
@@ -60,14 +61,21 @@ public:
     }
 
     void paint(juce::Graphics&) override;
+    void paintOverChildren(juce::Graphics&) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
     bool keyStateChanged(bool isKeyDown) override;
 
+    // FileDragAndDropTarget (.pch2 / .prf2 files dropped onto the editor window, X-39).
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void fileDragEnter(const juce::StringArray& files, int x, int y) override;
+    void fileDragExit(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
+
     void newPatch();
     void open();
     void openFile(const juce::File& f);
-    void save(bool saveAs);
+    void save(bool saveAs, std::function<void()> afterSave = {});
     // Calls `then` once the user has saved or discarded unsaved changes.
     void confirmDiscard(std::function<void()> then);
     // After "Discard" at quit: back to the file as saved (a new patch
@@ -105,12 +113,17 @@ private:
 
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void updateToolbar();
-    void setStatus(const juce::String& s) { status_.setText(s, juce::dontSendNotification); }
+    void setStatus(const juce::String& s)
+    {
+        status_.setText(s, juce::dontSendNotification);
+        status_.setTooltip(s);
+        status_.setDescription(s);
+    }
     void loadFile(const juce::File& f, bool ignoreChecksum = false);
     // Saves the document to `f`, asking first if it was converted from an old
-    // version (see saveTo in MainView.cpp); writeFile writes it.
-    void saveTo(const juce::File& f);
-    void writeFile(const juce::File& f);
+    // version (see saveTo in MainViewSession.cpp); writeFile writes it.
+    void saveTo(const juce::File& f, std::function<void()> afterSave = {});
+    void writeFile(const juce::File& f, std::function<void()> afterSave = {});
     // The file name Save suggests for the document's name.
     juce::String suggestedFileName() const;
     void setLook(Look look);
@@ -188,11 +201,34 @@ private:
     void showNotesWindow();
     void showModuleHelp(std::optional<std::uint8_t> typeId = std::nullopt);
     void showQuickReference();
+    void showUserGuide();
+    void showAboutDialog();
+    void showFirstRunSetup();
     std::unique_ptr<juce::Component> synthSettings_;
     void showSynthSettings();
     // A store the synth refused: the original's alert ("Flash Problem").
     void showFlashProblem(const juce::String& text);
-    juce::Label synthStatus_;
+    // Clickable status label for first-run Emulated G2 setup & error recovery (X-32, X-33).
+    class StatusLabel : public juce::Label {
+    public:
+        std::function<void()> onClick;
+        void setClickable(bool clickable)
+        {
+            clickable_ = clickable;
+            setMouseCursor(clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (clickable_ && onClick && getLocalBounds().contains(e.getPosition()))
+                onClick();
+            else
+                juce::Label::mouseUp(e);
+        }
+
+    private:
+        bool clickable_ = false;
+    };
+    StatusLabel synthStatus_;
     void updateSynthStatus();
     bool effectiveShowG2xModules() const;
     void updateG2xModuleVisibility();
@@ -279,6 +315,7 @@ private:
     void splitMoved();
     std::unique_ptr<juce::FileChooser> chooser_;
     juce::RecentlyOpenedFilesList recent_;
+    bool fileDragOver_ = false;
 };
 
 } // namespace g2ui

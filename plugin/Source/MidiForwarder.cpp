@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-MidiForwarder::MidiForwarder() : juce::Thread("G2fresh MIDI out")
+MidiForwarder::MidiForwarder() : juce::Thread("G2-extended MIDI out")
 {
     startThread(juce::Thread::Priority::high);
 }

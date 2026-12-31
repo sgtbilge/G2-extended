@@ -27,7 +27,6 @@
 #include "AudioIo.h"
 #include "Resampler.h"
 #include "MidiOutAssembler.h"
-#include "SoundEngine.h"
 
 #if G2FRESH_NO_APP_NAP
 #include "NoAppNap.h"
@@ -35,6 +34,7 @@
 
 #include "g2emu/runner.hpp"
 
+#include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
 #include <array>
@@ -42,7 +42,7 @@
 #include <memory>
 #include <vector>
 
-class EmulatedSoundEngine final : public SoundEngine {
+class EmulatedSoundEngine final {
 public:
     // Powers the machine on with the memory `flash` (empty: a new G2);
     // `saveTo`: where the destructor saves a changed memory (none: nowhere);
@@ -52,7 +52,7 @@ public:
     EmulatedSoundEngine(const g2emu::Firmware& firmware, std::vector<std::uint8_t> flash, juce::File saveTo,
                         bool expansion = false, int expansionThreads = -1);
     // Stops the machine (and saves its flash to `saveTo`).
-    ~EmulatedSoundEngine() override;
+    ~EmulatedSoundEngine();
 
     // The memory while the machine runs (any thread): how many times the OS changed it, and a copy.
     std::uint64_t flashChanges() const { return runner_->machine().memoryChanges(); }
@@ -98,8 +98,8 @@ public:
     // Out 3/4 mixed into Out 1/2 when the host gives no channels for them (any thread).
     void setMixOut34(bool on) { mixOut34_ = on; }
 
-    void prepare(double sampleRate, int maxBlock) override;
-    void render(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const juce::AudioBuffer<float>* in = nullptr) override;
+    void prepare(double sampleRate, int maxBlock);
+    void render(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const juce::AudioBuffer<float>* in = nullptr);
     // Audio thread, after render(): the G2's MIDI OUT during the block render() just made, added to `out` as whole
     // messages (notes, controllers, program changes, clock, System Exclusive dumps put together across blocks).
     // Alignment: a message is at the sample of the block whose sound the G2's DACs sent as the message's last byte
@@ -107,7 +107,7 @@ public:
     // one timeline: both come the plugin's reported latency after the input that caused them, and a host that
     // compensates the audio by that latency finds the MIDI where the sound is by shifting it the same way.
     void takeMidiOut(juce::MidiBuffer& out);
-    juce::String status() const override;
+    juce::String status() const;
 
     // The stand-alone app's flash, and the first flash of a new plugin
     // instance: in the user's G2fresh settings folder.

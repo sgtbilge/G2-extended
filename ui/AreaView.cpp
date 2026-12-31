@@ -141,6 +141,10 @@ AreaView::AreaView(PatchDocument& doc, g2::Location location)
 {
     addAndMakeVisible(*modules_);
     addAndMakeVisible(*overlay_);
+    setTitle(location_ == g2::Location::Va ? "Voice Area Patch Canvas" : "FX Area Patch Canvas");
+    setDescription(location_ == g2::Location::Va ? "Polyphonic voice area modules and cables"
+                                                 : "Monophonic FX area modules and cables");
+    setAccessible(true);
     setWantsKeyboardFocus(true);
     doc_.addChangeListener(this);
     updateSize();
@@ -2395,6 +2399,18 @@ void AreaView::itemDropped(const SourceDetails& d)
     dropCell_.reset();
     const int type = d.description.toString().fromFirstOccurrenceOf(kModuleDragPrefix, false, false).getIntValue();
     addModule(static_cast<std::uint8_t>(type), d.localPosition);
+}
+
+void AreaView::setFocusedParameterDescription(const juce::String& summary)
+{
+    setDescription(summary);
+    if (auto* handler = getAccessibilityHandler())
+        handler->notifyAccessibilityEvent(juce::AccessibilityEvent::textChanged);
+}
+
+std::unique_ptr<juce::AccessibilityHandler> AreaView::createAccessibilityHandler()
+{
+    return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::group);
 }
 
 } // namespace g2ui

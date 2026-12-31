@@ -6,7 +6,7 @@ namespace g2ui::menuid {
 
 enum MenuId {
     kNew = 1, kOpen, kSave, kSaveAs, kClearRecent, kNewPerformance, kPerformanceSettings, kPatchLibrary,
-    kUndo, kRedo, kDelete, kRename, kCut, kCopy, kPaste, kDuplicate, kSelectAll, kPatchNotes,
+    kUndo, kRedo, kDelete, kRename, kCut, kCopy, kPaste, kDuplicate, kSelectAll, kFindModule, kPatchNotes,
     kRandomize, kMutate, kMutator, kParameterPages, kPatchAdjuster,
     kZoomIn, kZoomOut, kZoomReset, kShowSettings, kClassicLook, kAnimateCables,
     kAudioSettings, kRemoveBendPoints, kLiveMode, kHideAllCables, kShakeCables, kZoomFit, kSaveSelection, kInsertPatch,
@@ -34,8 +34,8 @@ enum MenuId {
     // Opt-in deviations & classic options.
     kWheelEditsKnobs = 800, kDoubleClickMorph, kDoubleClickReset, kDoubleClickNothing, kShowLoadEstimate,
     kMorphGroupColours, kKnobModeVertical, kKnobModeCircular, kKnobModeHorizontal, kShowG2xModules,
-    // In-app Help windows (Module Reference & Quick Reference / Shortcuts).
-    kModuleHelp = 820, kQuickReference,
+    // In-app Help windows (Module Reference, Quick Reference, User Guide, About).
+    kModuleHelp = 820, kQuickReference, kUserGuide, kAbout,
 };
 
 // The Open Recent entries: as many as the list keeps (MainView: 12).

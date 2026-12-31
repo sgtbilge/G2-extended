@@ -7,7 +7,7 @@ NoAppNap::NoAppNap()
 {
     id token = [[NSProcessInfo processInfo]
         beginActivityWithOptions:NSActivityUserInitiated | NSActivityLatencyCritical
-                          reason:@"G2fresh: the emulated G2 runs in real time"];
+                          reason:@"G2-extended: the emulated G2 runs in real time"];
     activity_ = const_cast<void*>(CFBridgingRetain(token));
 }
 

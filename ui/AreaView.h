@@ -77,6 +77,9 @@ public:
     // The toolbar's colour (manual p60, p82): what new modules get; colourSelection paints the selected modules with one.
     void setNewModuleColour(std::uint8_t colour) { newModuleColour_ = colour; }
     void setIncludeG2xModules(bool include) { includeG2x_ = include; }
+    // Updates the screen-reader description with the currently focused parameter readout (X-38).
+    void setFocusedParameterDescription(const juce::String& summary);
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
     void colourSelection(std::uint8_t colour);
     // F5-F8 held: the hint boxes over every parameter (HintOverlay.h); None takes them down.
     void setHintMode(HintMode mode);

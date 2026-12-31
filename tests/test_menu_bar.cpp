@@ -4,6 +4,7 @@
 
 #include "LiveShow.h"
 #include "MenuBar.h"
+#include "PlatformShortcuts.h"
 
 #include <algorithm>
 #include <map>
@@ -34,7 +35,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
 
     CHECK(items("Edit")
           == std::vector<int>{kUndo, kRedo, kSeparator, kCut, kCopy, kPaste, kPasteParams, kDuplicate, kDelete,
-                              kSeparator, kSelectAll});
+                              kSeparator, kSelectAll, kFindModule});
 
     // Patch consolidates patch settings, performance settings, parameter pages, adjuster, variations, mutator, and MIDI controller tools
     for (const int id : {int(kShowSettings), int(kPatchNotes), int(kRename), int(kPerformanceSettings),
@@ -65,7 +66,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
           == std::vector<int>{kAudioSettings, kMidiOutOff, kSeparator, kKnobModeVertical, kWheelEditsKnobs,
                               kDoubleClickMorph, kSeparator, kShowG2xModules, kSeparator, kDiagnosticsMenu});
     CHECK(items("Diagnostics") == std::vector<int>{kShowUsbLog, kFullUsbLog});
-    CHECK(items("Help") == std::vector<int>{kModuleHelp, kQuickReference});
+    CHECK(items("Help") == std::vector<int>{kModuleHelp, kQuickReference, kSeparator, kUserGuide, kAbout});
 
     // Every leaf command appears in exactly one menu or submenu (and never Virtual G2)
     const std::set<int> all{kNew, kNewPerformance, kOpen, kNewToBase, kOpenToBase, kRecentBase, kPatchLibrary, kSave,
@@ -80,7 +81,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
                             kHostClock, kMixOut34, kEmulatorBufferBase, kEmulatorExpansion, kEmulatorNetworkShare, kSynthDisconnect,
                             kSynthSettings, kSendPerformance, kSendPatchBase, kGetPatchBase, kGetPerformance, kSynthMemory,
                             kUnbind, kPerfModeToggle, kSendControllerSnapshot, kDumpOne, kShowUsbLog, kFullUsbLog,
-                            kModuleHelp, kQuickReference, kShowG2xModules, kDelete, kPasteParams};
+                            kModuleHelp, kQuickReference, kUserGuide, kAbout, kFindModule, kShowG2xModules, kDelete, kPasteParams};
     std::map<int, int> seen;
     for (const auto& menu : menubar::names(true))
         for (const int id : items(menu))
@@ -101,4 +102,16 @@ TEST_CASE("The Live view is available with the Emulated G2 or a connected G2 on 
     CHECK(liveViewAvailable(true, true));
     CHECK(liveViewAvailable(false, true));
     CHECK_FALSE(liveViewAvailable(false, false));
+}
+
+TEST_CASE("Platform shortcut labels match macOS vs Windows/Linux conventions (X-39)")
+{
+    CHECK(std::string(shortcuts::modKeyName(true)) == "Cmd");
+    CHECK(std::string(shortcuts::modKeyName(false)) == "Ctrl");
+    CHECK(std::string(shortcuts::altKeyName(true)) == "Option");
+    CHECK(std::string(shortcuts::altKeyName(false)) == "Alt");
+    CHECK(std::string(shortcuts::morphKeyName(true)) == "Option");
+    CHECK(std::string(shortcuts::morphKeyName(false)) == "Ctrl");
+    CHECK(std::string(shortcuts::menuCmdPrefix(false)) == "Ctrl+");
+    CHECK(std::string(shortcuts::menuShiftPrefix(false)) == "Shift+");
 }

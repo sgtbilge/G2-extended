@@ -38,7 +38,7 @@ inline std::vector<int> items(const std::string& menu)
     if (menu == "Edit")
         return {kUndo, kRedo, kSeparator,
                 kCut, kCopy, kPaste, kPasteParams, kDuplicate, kDelete, kSeparator,
-                kSelectAll};
+                kSelectAll, kFindModule};
     if (menu == "View")
         return {kLiveMode, kSeparator,
                 kZoomIn, kZoomOut, kZoomReset, kZoomFit, kSeparator,
@@ -72,7 +72,7 @@ inline std::vector<int> items(const std::string& menu)
     if (menu == "Diagnostics")
         return {kShowUsbLog, kFullUsbLog};
     if (menu == "Help")
-        return {kModuleHelp, kQuickReference};
+        return {kModuleHelp, kQuickReference, kSeparator, kUserGuide, kAbout};
     return {};
 }
 

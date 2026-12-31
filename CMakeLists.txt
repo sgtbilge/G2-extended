@@ -74,11 +74,17 @@ if(G2_BUILD_PLUGIN)
     ${PROJECT_SOURCE_DIR}/ui/ModernIcons.cpp
     ${PROJECT_SOURCE_DIR}/ui/SpecialControls.cpp
     ${PROJECT_SOURCE_DIR}/ui/LiveLeds.cpp
+    ${PROJECT_SOURCE_DIR}/ui/PatchLibraryScanner.cpp
+    ${PROJECT_SOURCE_DIR}/ui/FacetSidebar.cpp
+    ${PROJECT_SOURCE_DIR}/ui/SynthMemoryPane.cpp
     ${PROJECT_SOURCE_DIR}/ui/PatchLibrary.cpp
     ${PROJECT_SOURCE_DIR}/ui/AreaView.cpp
     ${PROJECT_SOURCE_DIR}/ui/AssignMenus.cpp
     ${PROJECT_SOURCE_DIR}/ui/ModuleBrowser.cpp
     ${PROJECT_SOURCE_DIR}/ui/MainView.cpp
+    ${PROJECT_SOURCE_DIR}/ui/MainViewMenus.cpp
+    ${PROJECT_SOURCE_DIR}/ui/MainViewKeys.cpp
+    ${PROJECT_SOURCE_DIR}/ui/MainViewSession.cpp
     ${PROJECT_SOURCE_DIR}/ui/PatchSettingsBar.cpp
     ${PROJECT_SOURCE_DIR}/ui/Dialogs.cpp
     ${PROJECT_SOURCE_DIR}/ui/SynthSettingsWindow.cpp

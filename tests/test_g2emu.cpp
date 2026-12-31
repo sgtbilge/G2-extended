@@ -206,6 +206,14 @@ TEST_CASE("OS image: sections, checksums, the updater's resources", "[g2emu]")
     std::ofstream(dir / "NMG2_OS.bin", std::ios::binary).write(reinterpret_cast<const char*>(os.data()), std::streamsize(os.size()));
     const auto fw3 = Firmware::load(dir);
     CHECK(fw3.code()->data == code);
+
+    // Direct .nmg2 OS image file (X-36): Firmware::load reads raw OS images without a DMG/rsrc wrapper.
+    const auto nmg2Path = dir / "G2X_v200.nmg2";
+    std::ofstream(nmg2Path, std::ios::binary).write(reinterpret_cast<const char*>(os.data()), std::streamsize(os.size()));
+    const auto fwNmg2 = Firmware::load(nmg2Path);
+    CHECK(fwNmg2.version == 162);
+    REQUIRE(fwNmg2.code());
+    CHECK(fwNmg2.code()->data == code);
     std::filesystem::remove_all(dir);
 
     // Crafted section count exceeding the 16-entry header table (0x14 + 0x2c * n > 0x2d4) throws instead of reading OOB (X-07).

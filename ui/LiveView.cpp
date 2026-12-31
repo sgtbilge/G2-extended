@@ -1006,6 +1006,9 @@ LiveView::LiveView(EmulatorHost* host) : host_(host)
     addAndMakeVisible(*panel_);
     addAndMakeVisible(*controllers_);
     addAndMakeVisible(*keyboard_);
+    setTitle("G2X Live Front Panel");
+    setDescription("Playable Nord Modular G2X front panel, wheels, pitch stick, and 61-key keyboard");
+    setAccessible(true);
     keyState_.addListener(this);
     if (host_ != nullptr)
         timerCallback();

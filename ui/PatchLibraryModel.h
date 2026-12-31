@@ -322,7 +322,7 @@ public:
         std::vector<std::string> lines;
         if (!e.readable()) {
             lines.push_back("Cannot be read: " + e.error + ".");
-            lines.push_back("The file is listed as it is; G2fresh never changes the files of the library.");
+            lines.push_back("The file is listed as it is; G2-extended never changes the files of the library.");
             return lines;
         }
         if (e.performance) {
