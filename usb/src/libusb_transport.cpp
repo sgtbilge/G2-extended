@@ -425,9 +425,13 @@ std::string LibusbTransport::lastError() const
 
 bool LibusbTransport::send(std::span<const std::uint8_t> frame)
 {
-    if (frame.size() > kMaxSendFrame)
-        impl_->setError("sending a message of " + std::to_string(frame.size()) + " bytes, above "
-                        + std::to_string(kMaxSendFrame) + ": a G2 was seen to hang on one of about 34 KB");
+    if (frame.size() > kMaxSendFrame) {
+        // Refuse frames above the known-safe 32 KB limit on real G2 hardware (X-19):
+        // a real G2 was observed to hang on bulk-OUT transfers of ~34 KB.
+        impl_->setError("refused message of " + std::to_string(frame.size()) + " bytes, above "
+                        + std::to_string(kMaxSendFrame) + " byte hardware safety limit");
+        return false;
+    }
     const std::lock_guard lock(impl_->deviceMutex);
     if (!impl_->handle)
         return false;

@@ -37,6 +37,7 @@ add_executable(g2tests
   test_proto_live.cpp
   test_proto_log.cpp
   test_bridge.cpp
+  test_bank_transfer.cpp
   test_flash.cpp
   test_engine.cpp
   test_clavia.cpp
@@ -173,6 +174,12 @@ endif()
 if(APPLE AND TARGET G2Editor_Standalone AND Python3_FOUND)
   add_test(NAME app_has_its_icon
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tests/app_icon_check.py --app $<TARGET_BUNDLE_DIR:G2Editor_Standalone>)
+endif()
+
+# Host state restore resilience (X-13, X-20, X-40): runs g2plugintest --restore-corrupt against the built VST3.
+if(APPLE AND TARGET g2plugintest AND TARGET G2Editor_VST3)
+  add_test(NAME plugin_state_restore_corrupt
+    COMMAND $<TARGET_FILE:g2plugintest> $<TARGET_BUNDLE_DIR:G2Editor_VST3> --restore-corrupt)
 endif()
 
 # The audio path's measurements (tools/audiopath) run the emulated G2 the plugin runs: four DSPs. Needs G2_FIRMWARE.

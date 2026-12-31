@@ -57,4 +57,13 @@ inline IncDecRect replaceButton() { return {1, 1, 11, 11}; }
 inline bool onReplaceButton(int x, int y) { return replaceButton().contains(x, y); }
 inline constexpr int kModuleNameX = 12;
 
+// What a double-click on a knob or slider does (Skin.h / AreaView.cpp, X-30).
+// The original's "Morph w/double click" option (on by default, manual p108;
+// CPnlControl::ClickDragOnSecondClickHandler) starts a morph drag; Reset (to
+// the default value) and Nothing are G2fresh options.
+enum class KnobDoubleClick { Morph, Reset, Nothing };
+
+constexpr bool knobDoubleClickStartsMorph(KnobDoubleClick setting) { return setting == KnobDoubleClick::Morph; }
+constexpr bool knobDoubleClickResetsValue(KnobDoubleClick setting) { return setting == KnobDoubleClick::Reset; }
+
 } // namespace g2ui

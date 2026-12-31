@@ -109,16 +109,30 @@ void EmulatedSoundEngine::setMic(bool in1IsMic, float level)
     in1Gain_.store(in1IsMic ? g2io::micGain(level) : 1.0f, std::memory_order_relaxed);
 }
 
+bool EmulatedSoundEngine::saveFlashNow(juce::String* error)
+{
+    if (saveTo_ == juce::File())
+        return true;
+    const auto flash = runner_->machine().memorySnapshot();
+    if (flash == savedFlash_)
+        return true;
+    saveTo_.getParentDirectory().createDirectory();
+    if (!saveTo_.replaceWithData(flash.data(), flash.size())) {
+        const juce::String msg = "Cannot save the emulated G2's flash to " + saveTo_.getFullPathName();
+        DBG("G2fresh: " << msg);
+        if (error != nullptr)
+            *error = msg;
+        return false;
+    }
+    savedFlash_ = flash;
+    return true;
+}
+
 EmulatedSoundEngine::~EmulatedSoundEngine()
 {
     runner_->stop();
     --running_;
-    const auto flash = runner_->machine().memorySnapshot();
-    if (saveTo_ == juce::File() || flash == savedFlash_)
-        return;
-    saveTo_.getParentDirectory().createDirectory();
-    if (!saveTo_.replaceWithData(flash.data(), flash.size()))
-        DBG("G2fresh: cannot save the emulated G2's flash to " << saveTo_.getFullPathName());
+    saveFlashNow();
 }
 
 void EmulatedSoundEngine::prepare(double sampleRate, int maxBlock)

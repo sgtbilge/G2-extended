@@ -671,6 +671,8 @@ void SynthSync::synced()
         pendingOpen_ = -1;
         getPerformance();
     }
+    if (onPerformanceArrived)
+        onPerformanceArrived();
     sendChangeMessage();
 }
 
@@ -680,9 +682,13 @@ void SynthSync::slotChanged(int slot)
     if (slot == pendingOpen_) {
         pendingOpen_ = -1;
         getPatch(slot); // the patch just loaded from the synth's memory
+        if (onSlotArrived)
+            onSlotArrived(slot);
         return;
     }
     slotReplacedOnSynth(slot);
+    if (onSlotArrived)
+        onSlotArrived(slot);
     sendChangeMessage(); // slot names in the menus
 }
 
@@ -788,6 +794,13 @@ void SynthSync::flashNamesChanged(g2::u8)
 
 void SynthSync::flashResult(const g2::proto::FlashResult& r)
 {
+    if (onFlashResult)
+        onFlashResult(r);
+    if (onNextFlashResult) {
+        auto fn = std::move(onNextFlashResult);
+        onNextFlashResult = nullptr;
+        fn(r);
+    }
     const juce::String text = g2::proto::flashResultText(r.result);
     if (text.isNotEmpty() && onFlashProblem)
         onFlashProblem(text);

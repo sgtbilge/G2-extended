@@ -146,6 +146,9 @@ Firmware Firmware::fromOsImage(std::span<const std::uint8_t> os, std::span<const
     Firmware fw;
     fw.version = int(be16(os, 0));
     const unsigned n = os[0x13];
+    // Header is 0x2d4 bytes: 0x14 prefix + at most 16 * 0x2c-byte section entries (X-07).
+    if(n == 0 || n > 16 || 0x14 + 0x2c * std::size_t(n) > os.size())
+        throw std::runtime_error("firmware: invalid section count " + std::to_string(n));
     for(unsigned i = 0; i < n; ++i)
     {
         const std::size_t e = 0x14 + 0x2c * i;

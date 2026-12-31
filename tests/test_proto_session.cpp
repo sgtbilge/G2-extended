@@ -574,19 +574,24 @@ TEST_CASE("session: a reply that never comes is Lost Contact (after the configur
         rig.run();
         CHECK(rig.client.status() == Status::LostContact);
     }
-    SECTION("unsolicited traffic postpones the timeout")
+    SECTION("unsolicited traffic does not postpone a lost request's timeout (X-18 deviation from L7)")
     {
         Rig rig;
         rig.plugIn();
         rig.emulator.setResponding(false);
         rig.client.selectVariation(0, 2);
         rig.run();
-        rig.clock.advance(8'000);
+        rig.clock.advance(6'000);
+        // Streaming LED packets and panel edits while the reply never arrives must not freeze the queue.
+        std::array<u8, kLedsPerSlot> leds{};
+        leds[0] = 1;
+        rig.emulator.sendLeds(0, leds);
         rig.emulator.turnKnob(0, 1, 1, 0, 5);
         rig.run();
-        rig.clock.advance(8'000);
-        rig.run();
         CHECK(rig.client.connected());
+        rig.clock.advance(4'000);
+        rig.run();
+        CHECK(rig.client.status() == Status::LostContact);
     }
 }
 

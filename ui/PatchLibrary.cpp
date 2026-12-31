@@ -1,5 +1,6 @@
 #include "PatchLibrary.h"
 
+#include "BankTransfer.h"
 #include "ModulePainter.h"
 #include "PatchLibraryModel.h"
 #include "Skin.h"
@@ -999,7 +1000,7 @@ public:
 
     ~SynthMemoryPane() override
     {
-        stopTimer();
+        cancelTransfer({});
         synth_.removeChangeListener(this);
     }
 
@@ -1209,7 +1210,10 @@ private:
         const int slot = overrideSlot >= 0 ? overrideSlot : targetSlot();
         const auto bank = static_cast<std::uint8_t>(bank_), prog = static_cast<std::uint8_t>(p);
         if (openInEditor_.getToggleState())
-            confirmDiscard_([this, slot, bank, prog] { synth_.loadFromBank(slot, bank, prog, true); });
+            confirmDiscard_([safe = juce::Component::SafePointer<SynthMemoryPane>(this), slot, bank, prog] {
+                if (safe)
+                    safe->synth_.loadFromBank(slot, bank, prog, true);
+            });
         else
             synth_.loadFromBank(slot, bank, prog, false);
     }
@@ -1333,7 +1337,10 @@ private:
 
     void beginImportFromFolder(const juce::File& dir)
     {
-        importQueue_.clear();
+        if (!synth_.ready() || synth_.link() == nullptr)
+            return;
+        std::vector<ImportItem> items;
+        std::vector<BankImportMachine::Item> plan;
         const juce::String pattern = type_ == 0 ? "*.pch2" : "*.prf2";
         // If a .pchList exists in the folder, respect its slot numbers; otherwise import alphabetically 1..128.
         const auto lists = dir.findChildFiles(juce::File::findFiles, false, "*.pchList");
@@ -1349,28 +1356,60 @@ private:
                     const int num = line.substring(0, sep).getIntValue();
                     const auto fname = line.substring(sep + 1).trim();
                     const auto f = dir.getChildFile(fname);
-                    if (num >= 0 && num < kPrograms && f.existsAsFile())
-                        importQueue_.push_back({static_cast<std::uint8_t>(num), f});
+                    if (num >= 0 && num < kPrograms && f.existsAsFile()) {
+                        items.push_back({static_cast<std::uint8_t>(num), f});
+                        plan.push_back({static_cast<std::uint8_t>(num),
+                                        g2::edit::modularName(f.getFileNameWithoutExtension().toStdString())});
+                    }
                 }
             }
         }
-        if (importQueue_.empty()) {
+        if (items.empty()) {
             auto files = dir.findChildFiles(juce::File::findFiles, false, pattern);
             files.sort();
-            for (int i = 0; i < files.size() && i < kPrograms; ++i)
-                importQueue_.push_back({static_cast<std::uint8_t>(i), files[i]});
+            for (int i = 0; i < files.size() && i < kPrograms; ++i) {
+                items.push_back({static_cast<std::uint8_t>(i), files[i]});
+                plan.push_back({static_cast<std::uint8_t>(i),
+                                g2::edit::modularName(files[i].getFileNameWithoutExtension().toStdString())});
+            }
         }
-        if (importQueue_.empty()) {
+        if (items.empty()) {
             status_.setText("No " + pattern + " files found in " + dir.getFileName(), juce::dontSendNotification);
             return;
         }
-        transferBank_ = static_cast<std::uint8_t>(bank_);
-        transferIndex_ = 0;
-        transferErrors_ = 0;
-        transferKind_ = TransferKind::Import;
-        transferNextAt_ = 0;
-        updateButtons();
-        startTimer(80);
+        const int scratchSlot = targetSlot();
+        const auto bank = static_cast<std::uint8_t>(bank_);
+        const std::size_t occupied = BankImportMachine::countOccupied(synth_.link()->state(), type_, bank, plan);
+        const juce::String where = type_ == 0 ? ("Slot " + slotLetter(scratchSlot)) : juce::String("the active performance");
+        juce::String msg = "Import " + juce::String(static_cast<int>(items.size()))
+                         + (type_ == 0 ? " patches" : " performances")
+                         + " into Bank " + juce::String(bank + 1) + "?";
+        if (occupied > 0)
+            msg += "\n\nThis will overwrite " + juce::String(static_cast<int>(occupied))
+                 + " occupied flash program(s) in Bank " + juce::String(bank + 1)
+                 + ". Their existing contents cannot be recovered.";
+        msg += "\n\n" + where + " will be used as a scratch buffer during import.";
+
+        juce::AlertWindow::showOkCancelBox(
+            juce::MessageBoxIconType::QuestionIcon, "Import Bank " + juce::String(bank + 1) + "?", msg,
+            "Import", "Cancel", this,
+            juce::ModalCallbackFunction::create(
+                [safe = juce::Component::SafePointer<SynthMemoryPane>(this),
+                 capturedItems = std::move(items), capturedPlan = std::move(plan), scratchSlot, bank](int r) mutable {
+                    if (!safe || r != 1 || !safe->synth_.ready())
+                        return;
+                    safe->importFiles_.clear();
+                    for (const auto& it : capturedItems)
+                        safe->importFiles_[it.prog] = it.file;
+                    safe->transferKind_ = TransferKind::Import;
+                    safe->importer_.start(safe->type_, scratchSlot, bank, std::move(capturedPlan), 5000);
+                    safe->synth_.onFlashResult = [s = juce::Component::SafePointer<SynthMemoryPane>(safe)](const g2::proto::FlashResult& res) {
+                        if (s && s->transferKind_ == TransferKind::Import)
+                            s->importer_.onFlashResult(res);
+                    };
+                    safe->updateButtons();
+                    safe->startTimer(40);
+                }));
     }
 
     void startBankExport()
@@ -1391,129 +1430,169 @@ private:
 
     void beginExportToFolder(const juce::File& dir)
     {
-        exportDir_ = dir;
-        exportQueue_.clear();
-        exportListLines_.clear();
-        for (const auto& [prog, pair] : names_[bank_])
-            exportQueue_.push_back({static_cast<std::uint8_t>(prog), pair.first});
-        if (exportQueue_.empty())
+        if (!synth_.ready())
             return;
-        transferBank_ = static_cast<std::uint8_t>(bank_);
-        transferIndex_ = 0;
-        transferErrors_ = 0;
-        exportWaiting_ = false;
-        transferKind_ = TransferKind::Export;
-        updateButtons();
-        startTimer(80);
+        std::vector<BankExportMachine::Item> items;
+        for (const auto& [prog, pair] : names_[bank_])
+            items.push_back({static_cast<std::uint8_t>(prog), pair.first.toStdString()});
+        if (items.empty())
+            return;
+        const int scratchSlot = targetSlot();
+        const auto bank = static_cast<std::uint8_t>(bank_);
+        const juce::String where = type_ == 0 ? ("Slot " + slotLetter(scratchSlot)) : juce::String("the active performance");
+        const juce::String msg = "Export " + juce::String(static_cast<int>(items.size()))
+                               + (type_ == 0 ? " patches" : " performances")
+                               + " from Bank " + juce::String(bank + 1) + " to \"" + dir.getFileName() + "\"?\n\n"
+                               + "Exporting loads each entry into " + where + ", replacing its current contents.";
+        juce::AlertWindow::showOkCancelBox(
+            juce::MessageBoxIconType::QuestionIcon, "Export Bank " + juce::String(bank + 1) + "?", msg,
+            "Export", "Cancel", this,
+            juce::ModalCallbackFunction::create(
+                [safe = juce::Component::SafePointer<SynthMemoryPane>(this),
+                 dir, capturedItems = std::move(items), scratchSlot, bank](int r) mutable {
+                    if (!safe || r != 1 || !safe->synth_.ready())
+                        return;
+                    safe->exportDir_ = dir;
+                    safe->exportListLines_.clear();
+                    safe->transferKind_ = TransferKind::Export;
+                    safe->exporter_.start(safe->type_, scratchSlot, bank, std::move(capturedItems), 5000);
+                    safe->synth_.onSlotArrived = [s = juce::Component::SafePointer<SynthMemoryPane>(safe)](int slot) {
+                        if (s && s->transferKind_ == TransferKind::Export)
+                            s->exporter_.onSlotChanged(slot);
+                    };
+                    safe->synth_.onPerformanceArrived = [s = juce::Component::SafePointer<SynthMemoryPane>(safe)] {
+                        if (s && s->transferKind_ == TransferKind::Export)
+                            s->exporter_.onPerformanceChanged();
+                    };
+                    safe->updateButtons();
+                    safe->startTimer(40);
+                }));
     }
 
     void cancelTransfer(const juce::String& reason)
     {
         stopTimer();
+        importer_.cancel();
+        exporter_.cancel();
+        synth_.onSlotArrived = nullptr;
+        synth_.onPerformanceArrived = nullptr;
+        synth_.onFlashResult = nullptr;
         transferKind_ = TransferKind::None;
-        exportWaiting_ = false;
-        status_.setText(reason, juce::dontSendNotification);
+        if (reason.isNotEmpty())
+            status_.setText(reason, juce::dontSendNotification);
         updateButtons();
     }
 
     void timerCallback() override
     {
-        if (!synth_.ready()) {
+        if (!synth_.ready() || synth_.link() == nullptr) {
             cancelTransfer("Transfer stopped: synth disconnected");
             return;
         }
-        const auto now = juce::Time::getMillisecondCounter();
+        const auto now = static_cast<std::uint64_t>(juce::Time::getMillisecondCounter());
         if (transferKind_ == TransferKind::Import) {
-            if (now < transferNextAt_)
-                return;
-            if (transferIndex_ >= importQueue_.size()) {
-                cancelTransfer("Imported " + juce::String(static_cast<int>(importQueue_.size()) - transferErrors_)
-                               + " items into Bank " + juce::String(transferBank_ + 1)
-                               + (transferErrors_ > 0 ? " (" + juce::String(transferErrors_) + " skipped)" : ""));
-                return;
+            if (const auto* cur = importer_.currentItem()) {
+                status_.setText("Importing " + juce::String(static_cast<int>(importer_.index()) + 1) + " / "
+                                    + juce::String(static_cast<int>(importer_.total())) + ": "
+                                    + juce::String(cur->name) + "...",
+                                juce::dontSendNotification);
             }
-            const auto& item = importQueue_[transferIndex_++];
-            status_.setText("Importing " + juce::String(static_cast<int>(transferIndex_)) + " / "
-                                + juce::String(static_cast<int>(importQueue_.size())) + ": "
-                                + item.file.getFileNameWithoutExtension() + "...",
-                            juce::dontSendNotification);
-            juce::MemoryBlock mb;
-            if (!item.file.loadFileAsData(mb)) {
-                ++transferErrors_;
-                return;
-            }
-            try {
-                const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
-                const auto loaded = g2::load({bytes, mb.getSize()}, {true});
-                const std::string name = g2::edit::modularName(item.file.getFileNameWithoutExtension().toStdString());
-                bool ok = false;
-                if (type_ == 0 && !loaded.isPerformance())
-                    ok = synth_.storePatchToBank(std::get<g2::Patch>(loaded.content), name, targetSlot(), transferBank_, item.prog);
-                else if (type_ == 1 && loaded.isPerformance())
-                    ok = synth_.storePerformanceToBank(std::get<g2::Performance>(loaded.content), name, transferBank_, item.prog);
-                if (!ok)
-                    ++transferErrors_;
-                transferNextAt_ = now + 450;
-            } catch (const std::exception&) {
-                ++transferErrors_;
+            const bool running = importer_.tick(now, [this](const BankImportMachine::Item& item, int scratchSlot, g2::u8 bank) -> bool {
+                const auto it = importFiles_.find(item.prog);
+                if (it == importFiles_.end())
+                    return false;
+                juce::MemoryBlock mb;
+                if (!it->second.loadFileAsData(mb))
+                    return false;
+                try {
+                    const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
+                    const auto loaded = g2::load({bytes, mb.getSize()}, {true});
+                    if (type_ == 0 && !loaded.isPerformance())
+                        return synth_.storePatchToBank(std::get<g2::Patch>(loaded.content), item.name, scratchSlot, bank, item.prog);
+                    if (type_ == 1 && loaded.isPerformance())
+                        return synth_.storePerformanceToBank(std::get<g2::Performance>(loaded.content), item.name, bank, item.prog);
+                } catch (const std::exception&) {
+                }
+                return false;
+            });
+            if (!running) {
+                juce::String summary = "Imported " + juce::String(importer_.succeeded())
+                                     + " of " + juce::String(static_cast<int>(importer_.total()))
+                                     + " into Bank " + juce::String(importer_.bank() + 1);
+                if (importer_.failed() > 0) {
+                    summary += " (" + juce::String(importer_.failed()) + " failed";
+                    if (!importer_.lastFailure().empty())
+                        summary += ": " + juce::String(importer_.lastFailure());
+                    summary += ")";
+                }
+                cancelTransfer(summary);
             }
             return;
         }
 
         if (transferKind_ == TransferKind::Export) {
-            if (!exportWaiting_) {
-                if (transferIndex_ >= exportQueue_.size()) {
-                    const juce::String listName = (type_ == 0 ? "PatchBank" : "PerfBank")
-                                                + juce::String(transferBank_ + 1) + ".pchList";
-                    exportDir_.getChildFile(listName).replaceWithText(exportListLines_.joinIntoString("\n") + "\n");
-                    cancelTransfer("Exported " + juce::String(static_cast<int>(exportQueue_.size()) - transferErrors_)
-                                   + " items from Bank " + juce::String(transferBank_ + 1) + " to " + exportDir_.getFileName());
-                    return;
-                }
-                const auto& item = exportQueue_[transferIndex_];
-                status_.setText("Exporting " + juce::String(static_cast<int>(transferIndex_) + 1) + " / "
-                                    + juce::String(static_cast<int>(exportQueue_.size())) + ": " + item.name + "...",
+            if (const auto* cur = exporter_.currentItem()) {
+                status_.setText("Exporting " + juce::String(static_cast<int>(exporter_.index()) + 1) + " / "
+                                    + juce::String(static_cast<int>(exporter_.total())) + ": "
+                                    + juce::String(cur->name) + "...",
                                 juce::dontSendNotification);
-                exportBeforeRev_ = synth_.link() ? synth_.link()->stateRevision() : 0;
-                exportStartedAt_ = now;
-                exportWaiting_ = true;
-                synth_.loadFromBank(targetSlot(), transferBank_, item.prog, false);
-                return;
             }
-            const auto rev = synth_.link() ? synth_.link()->stateRevision() : 0;
-            // Wait until the loaded patch/performance settles in the mirror (or timeout after 3s).
-            if (rev == exportBeforeRev_ && now - exportStartedAt_ < 3000)
-                return;
-            if (now - exportStartedAt_ < 350)
-                return;
-            const auto& item = exportQueue_[transferIndex_++];
-            exportWaiting_ = false;
-            try {
-                const auto safeBase = juce::String(g2::edit::fileNameForPatch(item.name.toStdString())).trim();
-                const auto ext = type_ == 0 ? ".pch2" : ".prf2";
-                juce::File out = exportDir_.getChildFile((safeBase.isEmpty() ? juce::String("Entry_") + juce::String(item.prog + 1) : safeBase) + ext);
-                for (int n = 2; out.existsAsFile(); ++n)
-                    out = exportDir_.getChildFile(safeBase + "_" + juce::String(n) + ext);
-                std::vector<std::uint8_t> bytes;
-                if (type_ == 0) {
-                    if (const auto sp = synth_.synthSlotPatch(targetSlot())) {
-                        auto p = sp->first;
-                        p.textHeader = g2::firmware::withFirmwareInfoHeader(p.textHeader, g2::file::FileType::Patch,
-                                                                            g2::firmware::analyze(p));
-                        bytes = g2::savePatch(p);
+            const bool running = exporter_.tick(
+                now, synth_.link()->state(),
+                [this](int slot, g2::u8 bank, g2::u8 prog) {
+                    synth_.loadFromBank(slot, bank, prog, false);
+                },
+                [this](const BankExportMachine::Item& item, const g2::Patch& patch) -> bool {
+                    try {
+                        auto p = patch;
+                        p.textHeader = g2::firmware::withFirmwareInfoHeader(
+                            p.textHeader, g2::file::FileType::Patch, g2::firmware::analyze(p));
+                        const auto bytes = g2::savePatch(p);
+                        const auto safeBase = juce::String(g2::edit::fileNameForPatch(item.name)).trim();
+                        const auto stem = safeBase.isEmpty() ? juce::String("Entry_") + juce::String(item.prog + 1) : safeBase;
+                        juce::File out = exportDir_.getChildFile(stem + ".pch2");
+                        for (int n = 2; out.existsAsFile(); ++n)
+                            out = exportDir_.getChildFile(stem + "_" + juce::String(n) + ".pch2");
+                        if (!bytes.empty() && out.replaceWithData(bytes.data(), bytes.size())) {
+                            exportListLines_.add(juce::String(item.prog) + " " + out.getFileName());
+                            return true;
+                        }
+                    } catch (const std::exception&) {
                     }
-                } else if (synth_.link()) {
-                    auto perf = synth_.link()->state().performance();
-                    perf.textHeader = g2::firmware::withFirmwareInfoHeader(perf.textHeader, g2::file::FileType::Performance,
-                                                                           g2::firmware::analyze(perf));
-                    bytes = g2::savePerformance(perf);
+                    return false;
+                },
+                [this](const BankExportMachine::Item& item, const g2::Performance& perfIn) -> bool {
+                    try {
+                        auto perf = perfIn;
+                        perf.textHeader = g2::firmware::withFirmwareInfoHeader(
+                            perf.textHeader, g2::file::FileType::Performance, g2::firmware::analyze(perf));
+                        const auto bytes = g2::savePerformance(perf);
+                        const auto safeBase = juce::String(g2::edit::fileNameForPatch(item.name)).trim();
+                        const auto stem = safeBase.isEmpty() ? juce::String("Entry_") + juce::String(item.prog + 1) : safeBase;
+                        juce::File out = exportDir_.getChildFile(stem + ".prf2");
+                        for (int n = 2; out.existsAsFile(); ++n)
+                            out = exportDir_.getChildFile(stem + "_" + juce::String(n) + ".prf2");
+                        if (!bytes.empty() && out.replaceWithData(bytes.data(), bytes.size())) {
+                            exportListLines_.add(juce::String(item.prog) + " " + out.getFileName());
+                            return true;
+                        }
+                    } catch (const std::exception&) {
+                    }
+                    return false;
+                });
+            if (!running) {
+                if (!exportListLines_.isEmpty()) {
+                    const juce::String listName = (type_ == 0 ? "PatchBank" : "PerfBank")
+                                                + juce::String(exporter_.bank() + 1) + ".pchList";
+                    exportDir_.getChildFile(listName).replaceWithText(exportListLines_.joinIntoString("\n") + "\n");
                 }
-                if (!bytes.empty() && out.replaceWithData(bytes.data(), bytes.size()))
-                    exportListLines_.add(juce::String(item.prog) + " " + out.getFileName());
-                else
-                    ++transferErrors_;
-            } catch (const std::exception&) {
-                ++transferErrors_;
+                juce::String summary = "Exported " + juce::String(exporter_.succeeded())
+                                     + " of " + juce::String(static_cast<int>(exporter_.total()))
+                                     + " from Bank " + juce::String(exporter_.bank() + 1)
+                                     + " to " + exportDir_.getFileName();
+                if (exporter_.failed() > 0)
+                    summary += " (" + juce::String(exporter_.failed()) + " failed)";
+                cancelTransfer(summary);
             }
         }
     }
@@ -1537,17 +1616,11 @@ private:
     std::unique_ptr<juce::FileChooser> chooser_;
 
     TransferKind transferKind_ = TransferKind::None;
-    std::uint8_t transferBank_ = 0;
-    std::size_t transferIndex_ = 0;
-    int transferErrors_ = 0;
-    juce::uint32 transferNextAt_ = 0;
-    std::vector<ImportItem> importQueue_;
-    std::vector<ExportItem> exportQueue_;
+    BankImportMachine importer_;
+    BankExportMachine exporter_;
+    std::map<std::uint8_t, juce::File> importFiles_;
     juce::File exportDir_;
     juce::StringArray exportListLines_;
-    bool exportWaiting_ = false;
-    std::uint64_t exportBeforeRev_ = 0;
-    juce::uint32 exportStartedAt_ = 0;
 };
 
 } // namespace
@@ -2703,30 +2776,79 @@ private:
         w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
         w->enterModalState(true, juce::ModalCallbackFunction::create(
             [safe = juce::Component::SafePointer<PatchLibraryPanel>(this), path = e.path, isPerf = e.performance, maxBanks, w](int r) {
-                if (!safe || r != 1 || safe->host_.synth == nullptr || !safe->host_.synth->ready())
+                if (!safe || r != 1 || safe->host_.synth == nullptr || !safe->host_.synth->ready()
+                    || safe->host_.synth->link() == nullptr)
                     return;
                 const int bank = juce::jlimit(1, maxBanks, w->getTextEditorContents("bank").getIntValue()) - 1;
                 const int prog = juce::jlimit(1, SynthMemoryPane::kPrograms, w->getTextEditorContents("prog").getIntValue()) - 1;
-                juce::MemoryBlock mb;
-                const auto f = toFile(path);
-                if (!f.loadFileAsData(mb))
-                    return;
-                try {
-                    const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
-                    const auto loaded = g2::load({bytes, mb.getSize()}, {true});
-                    const std::string name = g2::edit::modularName(f.getFileNameWithoutExtension().toStdString());
-                    if (!isPerf && !loaded.isPerformance()) {
-                        const int slot = safe->host_.synth->boundSlot() >= 0 ? safe->host_.synth->boundSlot() : 0;
-                        safe->host_.synth->storePatchToBank(std::get<g2::Patch>(loaded.content), name, slot,
-                                                            static_cast<std::uint8_t>(bank), static_cast<std::uint8_t>(prog));
-                    } else if (isPerf && loaded.isPerformance()) {
-                        safe->host_.synth->storePerformanceToBank(std::get<g2::Performance>(loaded.content), name,
-                                                                  static_cast<std::uint8_t>(bank), static_cast<std::uint8_t>(prog));
+                const auto performStore = [safe, path, isPerf, bank, prog]() {
+                    if (!safe || safe->host_.synth == nullptr || !safe->host_.synth->ready())
+                        return;
+                    juce::MemoryBlock mb;
+                    const auto f = toFile(path);
+                    if (!f.loadFileAsData(mb)) {
+                        safe->message_ = "Could not read \"" + f.getFileName() + "\"";
+                        safe->updateStatus();
+                        return;
                     }
-                    safe->message_ = "Stored \"" + juce::String(name) + "\" in Bank " + juce::String(bank + 1)
-                                   + ", " + juce::String(prog + 1);
-                    safe->updateStatus();
-                } catch (const std::exception&) {
+                    try {
+                        const auto* bytes = static_cast<const std::uint8_t*>(mb.getData());
+                        const auto loaded = g2::load({bytes, mb.getSize()}, {true});
+                        const std::string name = g2::edit::modularName(f.getFileNameWithoutExtension().toStdString());
+                        bool queued = false;
+                        if (!isPerf && !loaded.isPerformance()) {
+                            const int slot = safe->host_.synth->boundSlot() >= 0 ? safe->host_.synth->boundSlot() : 0;
+                            queued = safe->host_.synth->storePatchToBank(std::get<g2::Patch>(loaded.content), name, slot,
+                                                                         static_cast<std::uint8_t>(bank), static_cast<std::uint8_t>(prog));
+                        } else if (isPerf && loaded.isPerformance()) {
+                            queued = safe->host_.synth->storePerformanceToBank(std::get<g2::Performance>(loaded.content), name,
+                                                                               static_cast<std::uint8_t>(bank), static_cast<std::uint8_t>(prog));
+                        }
+                        if (!queued) {
+                            safe->message_ = "Could not store \"" + juce::String(name) + "\" (incompatible or synth not ready)";
+                            safe->updateStatus();
+                            return;
+                        }
+                        safe->message_ = "Storing \"" + juce::String(name) + "\" in Bank " + juce::String(bank + 1)
+                                       + ", " + juce::String(prog + 1) + "...";
+                        safe->updateStatus();
+                        // Report success only once the synth confirms via FlashResult (X-11).
+                        safe->host_.synth->onNextFlashResult = [safe, name, bank, prog](const g2::proto::FlashResult& res) {
+                            if (!safe)
+                                return;
+                            if (flashResultAccepted(res)) {
+                                safe->message_ = "Stored \"" + juce::String(name) + "\" in Bank " + juce::String(bank + 1)
+                                               + ", " + juce::String(prog + 1);
+                            } else {
+                                const char* reason = g2::proto::flashResultText(res.result);
+                                safe->message_ = "Store failed for \"" + juce::String(name) + "\": "
+                                               + juce::String((reason && *reason) ? reason : "refused by synth");
+                            }
+                            safe->updateStatus();
+                        };
+                    } catch (const std::exception& ex) {
+                        safe->message_ = "Store failed: " + juce::String(ex.what());
+                        safe->updateStatus();
+                    }
+                };
+
+                // Confirm before overwriting an occupied flash program (X-11).
+                const auto occupant = flashOccupantName(safe->host_.synth->link()->state(), isPerf ? 1 : 0,
+                                                        static_cast<g2::u8>(bank), static_cast<g2::u8>(prog));
+                if (occupant.has_value()) {
+                    juce::AlertWindow::showOkCancelBox(
+                        juce::MessageBoxIconType::QuestionIcon,
+                        "Replace \"" + juce::String(*occupant) + "\"?",
+                        "Bank " + juce::String(bank + 1) + ", " + juce::String(prog + 1)
+                            + " already holds \"" + juce::String(*occupant)
+                            + "\". Store over it? The synth's copy cannot be recovered.",
+                        "Replace", "Cancel", safe.getComponent(),
+                        juce::ModalCallbackFunction::create([performStore](int confirm) {
+                            if (confirm == 1)
+                                performStore();
+                        }));
+                } else {
+                    performStore();
                 }
             }), true);
     }

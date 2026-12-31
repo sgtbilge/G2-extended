@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CableView.h"
+#include "ResetKnob.h"
 #include <juce_data_structures/juce_data_structures.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -69,11 +70,7 @@ void setCableOpacity(int percent);
 // scrolls the view, CScrollViewEx::DoMouseWheel).
 bool wheelEditsKnobs();
 void setWheelEditsKnobs(bool on);
-// What a double-click on a knob or slider does. The original's "Morph
-// w/double click" option (on by default, manual p108;
-// CPnlControl::ClickDragOnSecondClickHandler): double-click and drag sets
-// the morph range. Reset (to the default value) is G2fresh's addition.
-enum class KnobDoubleClick { Morph, Reset, Nothing };
+// What a double-click on a knob or slider does (enum KnobDoubleClick is in ResetKnob.h).
 KnobDoubleClick knobDoubleClick();
 void setKnobDoubleClick(KnobDoubleClick action);
 // Options > Knob Control (manual p125): Vertical (default), Circular, Horizontal.

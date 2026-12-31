@@ -41,8 +41,10 @@ Clavia's last editor (v1.62) is a 32-bit Carbon app on the Mac and depends on a 
 | `tools/rsrc/` | Extractors for the original editor's resources (`rsrc.py`, `panl.py`) |
 | `core/` | `libg2core`: `.pch2`/`.prf2` codec (`file.hpp`), patch model (`patch.hpp`), edit operations (`edit.hpp`), module database (`module_db.hpp`), parameter display text (`param_text.hpp`), the patch library's index (`library.hpp`) |
 | `proto/` | `libg2proto`: the USB protocol (framing, molecules, the client's handshake / sync / edits) and a virtual G2 for tests (`emulator.hpp`); spec in `re/notes/usb-protocol.md` |
+| `flash/` | `libg2flash`: `BOOT_128.bin`-exact `.nmg2` verifier (LZO1X + checksums) and USB Update Mode protocol framing |
 | `usb/` | `libg2usb`: the USB connection through libusb (`LibusbTransport`); libusb is built from source |
-| `bridge/` | `g2bridge`, the process that owns the G2's USB connection and serves every editor over a local socket, and `BridgeLink`, an editor's link to it |
+| `bridge/` | `g2bridge`, the process that owns the G2's USB connection and serves every editor over a local socket or authenticated TCP, and `BridgeLink`, an editor's link to it |
+| `engine/` | `libg2engine`: shared host/emulator sound engine abstractions |
 | `assets/clavia/` | The original's module panel layouts (positions, sizes, captions; no pixels, see NOTICE) |
 | `data/` | Module and parameter database (JSON), compiled into the core by `tools/moduledb/gen_cpp.py` |
 | `plugin/` | JUCE target: stand-alone app, VST3, AU |
@@ -150,7 +152,8 @@ G2-extended follows Clavia's Nord Modular G2 / G2X (OS 1.62) and Editor v1.62 cl
 - **Parameter Pages & Overview (`⌘F`) & Patch Adjuster (`⌘3`)**: Interactive 5×3 encoder pages (`A1–E3`), 120-knob drag-to-reorganize Overview grid, Performance Global Parameter Pages (`0x1C`/`0x1D` live sync), MIDI CC auto-assignment, and 8-knob macro Patch Adjuster.
 - **Toolbar & patch canvas**: One-click 7-color + `H`/`S` Cable Strip on the toolbar, Cable Opacity (`100% / 75% / 50% / 25%`), optional animated cables, cable bend points, Zoom / Zoom to Fit, right-click cord menus, right-click Variation `1–8` & Patch Settings menus, `Type a Value...`, `Save Selection as Patch...` / `Insert Patch File...`, Performance Master Clock `BPM` + `Run`, and 4-bar visual Patch Load meters.
 - **Live View (`⌘L`)**: Syncs with both the Emulated G2 and real USB G2/G2X hardware, adds per-key velocity & PolyAT/Channel AT telemetry bars, and opens the Patch Library on double-clicking the LCD above Keyboard Assign.
-- **Safety & session restore**: Prompts before discarding unsaved changes, restores the last stand-alone session on startup, records undo for header/notes/variation/arrow-key edits, and ships without any Clavia ROMs, graphics, or factory banks.
+- **Safety & session restore**: Prompts before discarding unsaved changes and before overwriting occupied flash programs on Store / Bank Import (Clavia Editor v1.62 `CDialogSaveInSynth::Idle @0x3dc80` overwrote without prompting), refuses USB bulk-OUT frames above 32 KB on real hardware, restores the last stand-alone session on startup (preserving original host state bytes on partial restore errors), autosaves standalone emulated flash atomically, records undo for header/notes/variation/arrow-key edits, and ships without any Clavia ROMs, graphics, or factory banks.
+- **USB request timeout (`re/notes/usb-crosscheck.md` L7)**: Times unanswered stop-and-wait USB requests from their own send timestamp rather than `max(lastSend, lastReceive)`, so continuous unsolicited LED/meter traffic cannot freeze the command queue indefinitely on a dropped reply.
 
 ## Build
 

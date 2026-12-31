@@ -475,7 +475,7 @@ TEST_CASE("usb: a read of another length than announced is passed on and noted (
     CHECK(fakeusb::stats().bulkReads == 4);
 }
 
-TEST_CASE("usb: bulk-OUT writes wait up to 5 s; a frame above 32 KB is sent and noted (M3, M4)", "[usb]")
+TEST_CASE("usb: bulk-OUT writes wait up to 5 s; a frame above 32 KB is refused on hardware (X-19, M3, M4)", "[usb]")
 {
     CHECK(LibusbTimeouts{}.sendMs == 5000);
     CHECK(LibusbTimeouts{}.readMs == 1000);
@@ -489,8 +489,9 @@ TEST_CASE("usb: bulk-OUT writes wait up to 5 s; a frame above 32 KB is sent and 
     CHECK(s.sendTimeout == 5000);
     CHECK(c.transport.lastError().empty());
 
-    CHECK(c.transport.send(message(g2::usb::kMaxSendFrame + 1)));
-    CHECK(fakeusb::stats().sent.size() == 2);
+    // A frame above kMaxSendFrame (32 KB) is refused rather than sent to a real G2 (hangs around ~34 KB).
+    CHECK_FALSE(c.transport.send(message(g2::usb::kMaxSendFrame + 1)));
+    CHECK(fakeusb::stats().sent.size() == 1);
     CHECK(c.transport.lastError().find("32769 bytes") != std::string::npos);
 }
 

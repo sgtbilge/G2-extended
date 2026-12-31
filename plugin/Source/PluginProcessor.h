@@ -104,6 +104,9 @@ public:
     std::uint16_t networkSharePort() const override;
     juce::String networkSharePin() const override;
 #endif
+    // Non-empty if the last host state restore had errors (shown when editor opens, X-13).
+    juce::String restoreWarning() const { return restoreWarning_; }
+    void clearRestoreWarning() { restoreWarning_.clear(); }
 
 private:
     static BusesProperties buses();
@@ -212,6 +215,9 @@ private:
     g2ui::LiveMidiTracker liveMidi_;   // lock-free live MIDI key/expression state for LiveView
     juce::SpinLock stateLock_;
     std::vector<std::uint8_t> stateBytes_; // the patch as a .pch2, for the host
+    bool preserveCorruptState_ = false;    // keep original stateBytes_ until the user edits after a failed restore (X-13)
+    int preservedStateGeneration_ = -1;
+    juce::String restoreWarning_;
     std::shared_ptr<int> alive_ = std::make_shared<int>(0); // guards deferred state loads
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(G2EditorProcessor)

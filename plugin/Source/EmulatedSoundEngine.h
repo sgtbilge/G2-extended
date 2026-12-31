@@ -57,6 +57,9 @@ public:
     // The memory while the machine runs (any thread): how many times the OS changed it, and a copy.
     std::uint64_t flashChanges() const { return runner_->machine().memoryChanges(); }
     std::vector<std::uint8_t> flashSnapshot() const { return runner_->machine().memorySnapshot(); }
+    // Atomically saves the current flash snapshot to `saveTo_` if it changed since the last save (X-17).
+    // Returns true if saved or unchanged; false with `error` on write failure.
+    bool saveFlashNow(juce::String* error = nullptr);
     // 96 kHz frames the audio thread asked for that the machine had not produced yet (heard as dropouts).
     std::uint64_t framesMissing() const { return runner_->stats().framesMissing; }
     // Recent audible blocks the machine did not have all the frames for (any thread); clears after clean playback or reset.

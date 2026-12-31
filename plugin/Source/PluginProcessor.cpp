@@ -530,9 +530,16 @@ void G2EditorProcessor::captureFlash()
 {
     if (emulated_ == nullptr)
         return;
-    const auto& engine = static_cast<EmulatedSoundEngine&>(*emulated_);
+    auto& engine = static_cast<EmulatedSoundEngine&>(*emulated_);
     flashSeen_ = engine.flashChanges();
     flashGz_ = gzip(engine.flashSnapshot());
+    if (wrapperType == wrapperType_Standalone) {
+        // Persist standalone emulated flash on the flash-quiet timer so a crash or force-quit
+        // does not lose stored patches (X-17), and surface any write failure (X-33).
+        juce::String saveError;
+        if (!engine.saveFlashNow(&saveError) && saveError.isNotEmpty() && synth_.onStatus)
+            synth_.onStatus(saveError);
+    }
     refreshState();
 }
 
@@ -647,7 +654,9 @@ juce::String G2EditorProcessor::startEmulator(const juce::File& firmware)
     }
     emulatorFirmware_ = firmware;
     engine->setBuffer(chosenBuffer());
-    engine->prepare(sampleRate_ > 0 ? sampleRate_ : 48000.0, blockSize_);
+    const double preparedRate = sampleRate_ > 0 ? sampleRate_ : 48000.0;
+    const int preparedBlock = blockSize_;
+    engine->prepare(preparedRate, preparedBlock);
     engine->setMixOut34(mixOut34_);
     engine->setMic(micInput_, micLevel_);
     engine->machine().panelAnalog(g2emu::PanelAnalog::MasterLevel, masterLevel_); // the knob where it was left
@@ -662,8 +671,16 @@ juce::String G2EditorProcessor::startEmulator(const juce::File& firmware)
     emulatorWanted_ = true;
     dropoutsShown_ = 0;
     liveMidi_.clear();
-    setLatencySamples(engine->latencySamples());
-    setEmulated(std::move(engine));
+    // Re-check sampleRate_/blockSize_ under the callback lock in case prepareToPlay ran concurrently (X-08).
+    {
+        std::unique_ptr<SoundEngine> next = std::move(engine);
+        const juce::ScopedLock lock(getCallbackLock());
+        const double currentRate = sampleRate_ > 0 ? sampleRate_ : 48000.0;
+        if (std::abs(currentRate - preparedRate) > 0.5 || blockSize_ != preparedBlock)
+            next->prepare(currentRate, blockSize_);
+        setLatencySamples(static_cast<EmulatedSoundEngine&>(*next).latencySamples());
+        std::swap(emulated_, next);
+    }
     // A new instance that started from the stand-alone app's memory keeps it in the project from now on, so that the
     // project reopens with it and not with what the stand-alone app holds by then. (A new G2's empty memory goes in
     // once it has its factory settings: checkFlash.)
@@ -1147,6 +1164,11 @@ void G2EditorProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
 
 void G2EditorProcessor::refreshState()
 {
+    if (preserveCorruptState_) {
+        if (document_.generation() == preservedStateGeneration_)
+            return; // preserve the original host blob until the user edits (X-13)
+        preserveCorruptState_ = false;
+    }
     // Runs from the message loop, where an exception would end the app: if the
     // patch cannot be encoded, keep the last state that could.
     std::vector<std::uint8_t> bytes;
@@ -1285,8 +1307,16 @@ void G2EditorProcessor::getStateInformation(juce::MemoryBlock& destData)
 
 void G2EditorProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
+    if (data == nullptr || sizeInBytes <= 0)
+        return;
     const auto* p = static_cast<const std::uint8_t*>(data);
     std::vector<std::uint8_t> bytes(p, p + sizeInBytes);
+    // Store the incoming bytes synchronously so an immediate getStateInformation()
+    // (duplicate track, preset scan) never reads back stale state (X-20).
+    {
+        const juce::SpinLock::ScopedLockType lock(stateLock_);
+        stateBytes_ = bytes;
+    }
     if (juce::MessageManager::getInstance()->isThisTheMessageThread())
         loadState(std::move(bytes));
     else
@@ -1300,46 +1330,86 @@ void G2EditorProcessor::loadState(std::vector<std::uint8_t> bytes)
 {
     if (bytes.empty())
         return;
-    try {
-        const auto state = juce::ValueTree::readFromData(bytes.data(), bytes.size());
-        if (!state.hasType("G2fresh")) {
+    const std::vector<std::uint8_t> rawBytes = bytes;
+    juce::StringArray problems;
+    restoreWarning_.clear();
+    preserveCorruptState_ = false;
+
+    const auto state = juce::ValueTree::readFromData(bytes.data(), bytes.size());
+    if (!state.hasType("G2fresh")) {
+        try {
             document_.loadBytes(bytes, true); // v0.1: the raw patch file
-            return;
+        } catch (const std::exception& e) {
+            problems.add(juce::String("Could not restore saved patch: ") + e.what());
         }
-        juce::MemoryBlock data;
-        data.fromBase64Encoding(state["data"].toString());
-        const auto* p = static_cast<const std::uint8_t*>(data.getData());
-        document_.loadBytes(std::vector<std::uint8_t>(p, p + data.getSize()), true);
-        const juce::String file = state["file"];
-        if (file.isNotEmpty() && juce::File::isAbsolutePath(file))
-            document_.setFile(juce::File(file));
-        document_.setName(state["name"].toString());
-        document_.setConvertedFrom(static_cast<int>(state.getProperty("convertedFrom", 0)));
-        document_.applyLayoutJson(state["layout"].toString());
-        midiOut_.restore(state["midiOut"].toString(), state["midiOutName"].toString(), state["midiChannel"]);
-        emulatorWanted_ = g2io::emulatorAtLaunch(wrapperType == wrapperType_Standalone,
-                                                 static_cast<bool>(state.getProperty("emulated", true)));
-        hostClockOn_ = static_cast<bool>(state.getProperty("hostClock", false));
-        masterLevel_ = static_cast<float>(state.getProperty("masterLevel", 1.0f));
-        setMixOut34(static_cast<bool>(state.getProperty("mixOut34", false)));
-        micLevel_ = static_cast<float>(state.getProperty("micLevel", 0.5f));
-        micInput_ = static_cast<bool>(state.getProperty("micInput", false));
-        modWheel_ = std::clamp(static_cast<float>(state.getProperty("modWheel", static_cast<double>(modWheel_.load()))), 0.0f, 1.0f);
-        globalWheel1_ = std::clamp(static_cast<float>(state.getProperty("globalWheel1", static_cast<double>(globalWheel1_.load()))), 0.0f, 1.0f);
-        globalWheel2_ = std::clamp(static_cast<float>(state.getProperty("globalWheel2", static_cast<double>(globalWheel2_.load()))), 0.0f, 1.0f);
+    } else {
+        const int version = static_cast<int>(state.getProperty("version", 1));
+        if (version > 1)
+            problems.add("Project state was saved by a newer version (state v" + juce::String(version) + ").");
+
+        // Restore each field independently so a corrupt patch blob never skips restoring
+        // emulator flash, MIDI routing, or panel wheels (X-13).
+        bool patchRestored = false;
+        try {
+            juce::MemoryBlock data;
+            if (!data.fromBase64Encoding(state["data"].toString()) || data.getSize() == 0)
+                throw std::runtime_error("missing or malformed patch data");
+            const auto* p = static_cast<const std::uint8_t*>(data.getData());
+            document_.loadBytes(std::vector<std::uint8_t>(p, p + data.getSize()), true);
+            patchRestored = true;
+        } catch (const std::exception& e) {
+            problems.add(juce::String("Could not restore saved patch: ") + e.what());
+        }
+
+        if (patchRestored) {
+            try {
+                const juce::String file = state["file"];
+                if (file.isNotEmpty() && juce::File::isAbsolutePath(file))
+                    document_.setFile(juce::File(file));
+                document_.setName(state["name"].toString());
+                document_.setConvertedFrom(static_cast<int>(state.getProperty("convertedFrom", 0)));
+                document_.applyLayoutJson(state["layout"].toString());
+            } catch (const std::exception& e) {
+                problems.add(juce::String("Could not restore patch metadata/layout: ") + e.what());
+            }
+        }
+
+        try {
+            midiOut_.restore(state["midiOut"].toString(), state["midiOutName"].toString(), state["midiChannel"]);
+            emulatorWanted_ = g2io::emulatorAtLaunch(wrapperType == wrapperType_Standalone,
+                                                     static_cast<bool>(state.getProperty("emulated", true)));
+            hostClockOn_ = static_cast<bool>(state.getProperty("hostClock", false));
+            masterLevel_ = static_cast<float>(state.getProperty("masterLevel", 1.0f));
+            setMixOut34(static_cast<bool>(state.getProperty("mixOut34", false)));
+            micLevel_ = static_cast<float>(state.getProperty("micLevel", 0.5f));
+            micInput_ = static_cast<bool>(state.getProperty("micInput", false));
+            modWheel_ = std::clamp(static_cast<float>(state.getProperty("modWheel", static_cast<double>(modWheel_.load()))), 0.0f, 1.0f);
+            globalWheel1_ = std::clamp(static_cast<float>(state.getProperty("globalWheel1", static_cast<double>(globalWheel1_.load()))), 0.0f, 1.0f);
+            globalWheel2_ = std::clamp(static_cast<float>(state.getProperty("globalWheel2", static_cast<double>(globalWheel2_.load()))), 0.0f, 1.0f);
 #if G2FRESH_EMULATOR
-        if (emulated_ != nullptr) {
-            auto& eng = static_cast<EmulatedSoundEngine&>(*emulated_);
-            eng.setMic(micInput_, micLevel_);
-            eng.machine().panelAnalog(g2emu::PanelAnalog::ModWheel, modWheel_);
-            eng.machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel1, globalWheel1_);
-            eng.machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel2, globalWheel2_);
-            if (emuBridge_)
-                emuBridge_->server.setPanelWheels({true, modWheel_.load(), globalWheel1_.load(), globalWheel2_.load(), pitchStick_.load()});
-        }
+            if (emulated_ != nullptr) {
+                auto& eng = static_cast<EmulatedSoundEngine&>(*emulated_);
+                eng.setMic(micInput_, micLevel_);
+                eng.machine().panelAnalog(g2emu::PanelAnalog::ModWheel, modWheel_);
+                eng.machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel1, globalWheel1_);
+                eng.machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel2, globalWheel2_);
+                if (emuBridge_)
+                    emuBridge_->server.setPanelWheels({true, modWheel_.load(), globalWheel1_.load(), globalWheel2_.load(), pitchStick_.load()});
+            }
 #endif
-        flashGz_.reset();
-        flashGz_.fromBase64Encoding(state["emulatorFlash"].toString());
+        } catch (const std::exception& e) {
+            problems.add(juce::String("Could not restore settings: ") + e.what());
+        }
+
+        try {
+            flashGz_.reset();
+            const juce::String flashText = state["emulatorFlash"].toString();
+            if (flashText.isNotEmpty() && !flashGz_.fromBase64Encoding(flashText))
+                problems.add("Could not decode saved Emulated G2 flash memory.");
+        } catch (const std::exception& e) {
+            problems.add(juce::String("Could not restore Emulated G2 flash memory: ") + e.what());
+        }
+
 #if G2FRESH_EMULATOR
         // The project's emulated G2, with the project's flash. If the new instance's one already runs, it goes
         // without handing its flash over (that would replace the project's).
@@ -1350,11 +1420,22 @@ void G2EditorProcessor::loadState(std::vector<std::uint8_t> bytes)
         }
         autoStartEmulator();
 #endif
-        document_.markSaved();
-        if (static_cast<bool>(state.getProperty("edited", false)))
-            document_.markEdited();
-    } catch (const std::exception& e) {
-        DBG("G2fresh: could not restore the patch from the host: " << e.what());
+        if (patchRestored) {
+            document_.markSaved();
+            if (static_cast<bool>(state.getProperty("edited", false)))
+                document_.markEdited();
+        }
+    }
+
+    if (!problems.isEmpty()) {
+        restoreWarning_ = problems.joinIntoString("\n");
+        preserveCorruptState_ = true;
+        preservedStateGeneration_ = document_.generation();
+        const juce::SpinLock::ScopedLockType lock(stateLock_);
+        stateBytes_ = rawBytes;
+        DBG("G2fresh: state restore warning: " << restoreWarning_);
+    } else {
+        refreshState();
     }
 }
 

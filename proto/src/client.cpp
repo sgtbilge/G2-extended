@@ -152,10 +152,13 @@ void Client::tick()
     }
     if (status_ != Status::Connected)
         return;
-    const auto since = std::max(lastSend_, lastReceive_);
-    if (outstanding_ && now >= since && now - since >= options_.replyTimeoutMs) {
+    // Deliberate deviation from Clavia (re/notes/usb-crosscheck.md L7, X-18):
+    // time an unanswered request from its own send time rather than max(lastSend_, lastReceive_),
+    // so unsolicited LED/meter traffic cannot freeze the stop-and-wait queue forever.
+    if (outstanding_ && now >= outstanding_->sentAt && now - outstanding_->sentAt >= options_.replyTimeoutMs) {
         if (outstanding_->retriesLeft > 0) {
             --outstanding_->retriesLeft;
+            outstanding_->sentAt = now;
             sendFrame(outstanding_->frames[outstanding_->next]);
         } else {
             fail(Status::LostContact);
@@ -232,6 +235,7 @@ void Client::sendNext()
         o.frames = std::move(frames);
         o.handler = std::move(p.handler);
         o.retriesLeft = options_.retries;
+        o.sentAt = clock_.nowMs();
         outstanding_ = std::move(o);
         sendFrame(outstanding_->frames.front());
     }
@@ -621,6 +625,7 @@ void Client::handleReply(const DeviceMessage& m)
     }
     // A request bubble of several messages: each message is answered.
     if (!exception && ++o.next < o.frames.size()) {
+        o.sentAt = clock_.nowMs();
         sendFrame(o.frames[o.next]);
         return;
     }

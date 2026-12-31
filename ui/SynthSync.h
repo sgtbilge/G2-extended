@@ -175,6 +175,12 @@ public:
     std::function<void(const juce::String& title, const juce::String& text)> onAlert;
     // Optional non-blocking status message (e.g. stock-compatibility mode notice on upload).
     std::function<void(const juce::String& text)> onStatus;
+    // Exact synth arrival / flash result hooks for BankTransfer state machines (X-10, X-11, X-12).
+    std::function<void(int slot)> onSlotArrived;
+    std::function<void()> onPerformanceArrived;
+    std::function<void(const g2::proto::FlashResult&)> onFlashResult;
+    // One-shot callback for single "Store in Synth..." confirmation (cleared automatically when fired).
+    std::function<void(const g2::proto::FlashResult&)> onNextFlashResult;
 
 private:
     bool checkFirmwareBeforeUpload(const g2::firmware::Requirement& req, const std::string& label);

@@ -61,3 +61,16 @@ TEST_CASE("reset knob: the triangle is drawn centred over the knob")
     CHECK(resetTriangle("Reset/medium", 21) == IncDecRect{5, 0, 11, 6});
     CHECK_FALSE(resetTriangle("Small", 19));
 }
+
+TEST_CASE("knob double-click honours each of the three settings (X-30)")
+{
+    // Default (Clavia v1.62): Morph starts a morph drag and must NOT reset the knob.
+    CHECK(knobDoubleClickStartsMorph(KnobDoubleClick::Morph));
+    CHECK_FALSE(knobDoubleClickResetsValue(KnobDoubleClick::Morph));
+    // Reset: resets to default and does NOT start a morph drag.
+    CHECK_FALSE(knobDoubleClickStartsMorph(KnobDoubleClick::Reset));
+    CHECK(knobDoubleClickResetsValue(KnobDoubleClick::Reset));
+    // Nothing: neither morphs nor resets.
+    CHECK_FALSE(knobDoubleClickStartsMorph(KnobDoubleClick::Nothing));
+    CHECK_FALSE(knobDoubleClickResetsValue(KnobDoubleClick::Nothing));
+}

@@ -204,6 +204,7 @@ private:
         std::vector<Molecule> reply;
         ReplyHandler handler;
         int retriesLeft = 0;
+        std::uint64_t sentAt = 0;            // when frames[next] went out (X-18: unaffected by LED traffic)
     };
 
     // Transport::Sink

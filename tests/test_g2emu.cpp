@@ -207,6 +207,20 @@ TEST_CASE("OS image: sections, checksums, the updater's resources", "[g2emu]")
     const auto fw3 = Firmware::load(dir);
     CHECK(fw3.code()->data == code);
     std::filesystem::remove_all(dir);
+
+    // Crafted section count exceeding the 16-entry header table (0x14 + 0x2c * n > 0x2d4) throws instead of reading OOB (X-07).
+    Bytes badCount(0x2d4, 0);
+    put16(badCount, 0, 162);
+    badCount[2] = 1;
+    badCount[0x13] = 200; // > 16 max entries in 0x2d4 header
+    put16(badCount, 6, onesComplementSum(std::span<const std::uint8_t>(badCount).subspan(8, 0x2cc)) & 0xffff);
+    bool threwSectionCount = false;
+    try {
+        (void)Firmware::fromOsImage(badCount);
+    } catch (const std::runtime_error& e) {
+        threwSectionCount = std::string(e.what()).find("section count") != std::string::npos;
+    }
+    CHECK(threwSectionCount);
 }
 
 TEST_CASE("UDIF disk image (.dmg): stored and zero chunks, the updater's resource file found on the disk", "[g2emu]")

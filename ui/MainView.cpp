@@ -2556,8 +2556,8 @@ void MainView::confirmDiscard(std::function<void()> then)
     }
     juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "Discard changes?",
                                        "\"" + doc_.name() + "\" has unsaved changes.", "Discard", "Cancel", this,
-                                       juce::ModalCallbackFunction::create([then](int r) {
-                                           if (r == 1)
+                                       juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<MainView>(this), then](int r) {
+                                           if (safe && r == 1)
                                                then();
                                        }));
 }

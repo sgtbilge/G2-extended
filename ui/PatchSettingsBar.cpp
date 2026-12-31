@@ -421,11 +421,11 @@ void PatchSettingsBar::renameMorphGroup(int group)
         editor->setInputRestrictions(static_cast<int>(edit::kLabelLength), PatchDocument::allowedNameCharacters());
     w->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
     w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    w->enterModalState(true, juce::ModalCallbackFunction::create([this, group, w](int r) {
-        if (r != 1)
+    w->enterModalState(true, juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<PatchSettingsBar>(this), group, w](int r) {
+        if (!safe || r != 1)
             return;
         const auto label = w->getTextEditorContents("name").toStdString();
-        doc_.perform("Rename morph group", [=](g2::Patch& p) { edit::setMorphLabel(p, group, label); });
+        safe->doc_.perform("Rename morph group", [=](g2::Patch& p) { edit::setMorphLabel(p, group, label); });
     }), true);
 }
 

@@ -899,6 +899,56 @@ void run(const juce::String& path, const juce::File& patch)
     onMessageThread([&] { b.reset(); });
 }
 
+// Verifies X-13 and X-20 in a hosted VST3/AU instance without requiring Clavia firmware:
+// 1. Off-thread setStateInformation followed immediately by getStateInformation returns the
+//    incoming bytes synchronously (X-20).
+// 2. A state with a corrupt patch blob but valid emulatorFlash keeps the original bytes intact
+//    on save without edits so the host never overwrites good project data (X-13).
+void restoreCorrupt(const juce::String& path)
+{
+    constexpr double rate = 48000;
+    constexpr int block = 256;
+    const bool au = path.endsWithIgnoreCase(".component");
+    auto p = load(path, rate, block);
+    check(p != nullptr, "the plugin loads");
+    if (p == nullptr)
+        return;
+
+    juce::MemoryBlock corruptWrapped;
+    onMessageThread([&] {
+        const juce::MemoryBlock fakeFlash("G2FLASH-MARKER-BYTES", 20);
+        corruptWrapped = projectState(*p, au, [&](juce::ValueTree& s) {
+            s.setProperty("version", 1, nullptr);
+            s.setProperty("name", "CorruptPatch", nullptr);
+            s.setProperty("data", juce::MemoryBlock("NOT-A-PCH2", 10).toBase64Encoding(), nullptr);
+            s.setProperty("emulatorFlash", fakeFlash.toBase64Encoding(), nullptr);
+        });
+    });
+    check(corruptWrapped.getSize() > 0, "constructed corrupt-patch host state");
+    if (corruptWrapped.getSize() == 0)
+        return;
+
+    // 1. Call setStateInformation OFF the message thread and immediately read back via getStateInformation (X-20).
+    p->setStateInformation(corruptWrapped.getData(), static_cast<int>(corruptWrapped.getSize()));
+    juce::MemoryBlock immediate;
+    p->getStateInformation(immediate);
+    check(pluginState(immediate)["emulatorFlash"].toString().isNotEmpty(),
+          "immediate getStateInformation after off-thread setStateInformation is not stale (X-20)");
+
+    // 2. Let the message thread run loadState(), then check that original bytes (including emulatorFlash) survive (X-13).
+    waitMs(200);
+    juce::MemoryBlock afterRestore;
+    onMessageThread([&] { p->getStateInformation(afterRestore); });
+    const auto treeAfter = pluginState(afterRestore);
+    check(treeAfter.hasType("G2fresh"), "preserved state after failed patch restore is still G2fresh");
+    check(treeAfter["name"].toString() == "CorruptPatch",
+          "failed patch restore preserves original state bytes until the user edits (X-13)");
+    check(treeAfter["emulatorFlash"].toString().isNotEmpty(),
+          "emulatorFlash survives alongside a corrupt patch blob (X-13)");
+
+    onMessageThread([&] { p.reset(); });
+}
+
 } // namespace
 
 class TestApp : public juce::JUCEApplication {
@@ -926,6 +976,17 @@ public:
             return;
         }
         const juce::String path(args[0]);
+        if (args.size() > 1 && args[1] == "--restore-corrupt") {
+            test_ = std::thread([this, path] {
+                restoreCorrupt(path);
+                std::cout << (failures == 0 ? "all checks passed" : juce::String(failures) + " check(s) failed") << std::endl;
+                juce::MessageManager::callAsync([this] {
+                    setApplicationReturnValue(failures == 0 ? 0 : 1);
+                    quit();
+                });
+            });
+            return;
+        }
         if (args.size() > 1 && args[1] == "--clock") {
             test_ = std::thread([this, path] {
                 clock(path);

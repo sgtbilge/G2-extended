@@ -1175,7 +1175,7 @@ void AreaView::mouseDown(const juce::MouseEvent& e)
         // original's "Morph w/double click" option (on by default;
         // CPnlControl::ClickDragOnSecondClickHandler). A parameter that cannot
         // be morphed takes no morph drag (CPanel::CtrlAutoAssignMorph).
-        const bool morphClick = e.getNumberOfClicks() >= 2 && knobDoubleClick() == KnobDoubleClick::Morph;
+        const bool morphClick = e.getNumberOfClicks() >= 2 && knobDoubleClickStartsMorph(knobDoubleClick());
         if (drag_ == Drag::Value && (e.mods.isAltDown() || morphClick) && m) {
             const auto param = static_cast<std::uint8_t>(dragHit_.element->codeRef);
             if (!g2::edit::isMorphable(doc_.patch(), location_, dragHit_.module, param)) {
@@ -1495,8 +1495,8 @@ void AreaView::mouseDoubleClick(const juce::MouseEvent& e)
         showBackgroundMenu(e.getPosition());
         return;
     }
-    // Double-click a knob: reset to default value (standard patcher convention).
-    if (!h.element || h.element->kind != "Knob")
+    // Double-click a knob: honour the "Double-Click on a Knob" setting (X-30).
+    if (!h.element || h.element->kind != "Knob" || !knobDoubleClickResetsValue(knobDoubleClick()))
         return;
     const auto* m = doc_.patch().area(location_).find(h.module);
     const auto* def = m ? m->def() : nullptr;
