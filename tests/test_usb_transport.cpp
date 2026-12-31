@@ -585,6 +585,30 @@ TEST_CASE("usb: poll(), send() and lastError() while the I/O thread works", "[us
     CHECK(fakeusb::stats().sent.size() == std::size_t(n));
 }
 
+TEST_CASE("usb: client-thread callbacks inside bulk write race safely with I/O thread and unplug (X-06)", "[usb]")
+{
+    Connected c(true);
+    fakeusb::pumpCallbacksInBulkWrite(true);
+    const auto frame = message(64);
+    for (int i = 0; i < 100; ++i) {
+        fakeusb::interrupt(announce(24));
+        fakeusb::bulkIn(message(24));
+        CHECK(c.transport.send(frame));
+        c.transport.poll();
+    }
+    c.settle();
+    CHECK(c.sink.count("interrupt") == 100);
+    CHECK(c.sink.bulks.size() == 100u);
+
+    // Unplug while send() also pumps hotplug/transfer callbacks on the client thread.
+    fakeusb::unplug();
+    (void)c.transport.send(frame);
+    c.advance(100ms); // I/O thread wakes on its 100 ms handle_events loop and observes goneHint
+    c.settle();
+    CHECK(c.sink.count("removed") == 1);
+    CHECK(fakeusb::stats().transfers == 0);
+}
+
 TEST_CASE("usb: the corpus's patches upload in one frame below the cap (M4)", "[usb]")
 {
     // Measured over 4 500 patches from Clavia's banks and the users' archives:

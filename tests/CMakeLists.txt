@@ -94,6 +94,15 @@ target_compile_definitions(g2tests PRIVATE G2_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE
 include(Catch)
 catch_discover_tests(g2tests)
 
+# Application-layer tests (X-40, X-14, X-22, X-41): PatchDocument, SynthSync, and ProjectState
+# tested directly against LocalLink::virtualG2() without requiring GUI / Skin / ModulePainter.
+if(TARGET g2app)
+  add_executable(g2apptests test_app_document.cpp)
+  target_include_directories(g2apptests PRIVATE ${PROJECT_SOURCE_DIR}/plugin/Source)
+  target_link_libraries(g2apptests PRIVATE g2app Catch2::Catch2WithMain)
+  catch_discover_tests(g2apptests)
+endif()
+
 # The libusb transport as it is, on a scripted libusb (fake_libusb.cpp) instead of the real one: no hardware needed.
 # It runs on a clock the tests move, so they take milliseconds; the timeout is for an I/O thread that would never end.
 if(TARGET g2usb)

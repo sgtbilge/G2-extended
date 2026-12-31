@@ -49,6 +49,7 @@ bool idle = false;     // it waits in handle_events, with nothing to do before w
 Time wakeAt{};
 bool stopping = false; // libusb_interrupt_event_handler was called
 bool holdCancel = false, held = false;
+bool pumpInBulkWrite = false;
 bool hotplug = false, present = false, interrupted = false;
 int plugs = 0; // a handle opened before the last one is of a G2 that left
 int failingOpens = 0;
@@ -145,7 +146,7 @@ void reset(bool withHotplug)
 {
     const std::lock_guard lock(m);
     vnow = std::chrono::hours(1); // any time will do
-    live = idle = stopping = holdCancel = held = false;
+    live = idle = stopping = holdCancel = held = pumpInBulkWrite = false;
     hotplug = withHotplug;
     present = interrupted = false;
     plugs = failingOpens = 0;
@@ -257,6 +258,13 @@ void holdCancelUntilStopped()
     std::unique_lock lock(m);
     quiesce(lock);
     holdCancel = true;
+}
+
+void pumpCallbacksInBulkWrite(bool on)
+{
+    std::unique_lock lock(m);
+    quiesce(lock);
+    pumpInBulkWrite = on;
 }
 
 Stats stats()
@@ -522,11 +530,39 @@ int LIBUSB_CALL libusb_cancel_transfer(struct libusb_transfer* transfer)
 int LIBUSB_CALL libusb_bulk_transfer(libusb_device_handle* dev_handle, unsigned char, unsigned char* data, int length,
                                      int* transferred, unsigned int timeout)
 {
-    const std::lock_guard lock(m);
-    if (!usable(dev_handle))
-        return LIBUSB_ERROR_NO_DEVICE;
-    counts.sendTimeout = timeout;
-    counts.sent.emplace_back(data, data + length);
-    *transferred = length;
-    return 0;
+    std::vector<libusb_transfer*> done;
+    std::vector<libusb_hotplug_event> events;
+    libusb_hotplug_callback_fn callback = nullptr;
+    void* user = nullptr;
+    bool ok = false;
+    {
+        const std::lock_guard lock(m);
+        if (pumpInBulkWrite) {
+            if (hotplugCallback && !hotplugEvents.empty()) {
+                events.assign(hotplugEvents.begin(), hotplugEvents.end());
+                hotplugEvents.clear();
+                callback = hotplugCallback;
+                user = hotplugUser;
+            }
+            for (auto it = pending.begin(); it != pending.end();) {
+                if (ready(*it)) {
+                    done.push_back(it->t);
+                    it = pending.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        if (usable(dev_handle)) {
+            counts.sendTimeout = timeout;
+            counts.sent.emplace_back(data, data + length);
+            *transferred = length;
+            ok = true;
+        }
+    }
+    for (const auto e : events)
+        callback(nullptr, &g2, e, user);
+    for (auto* t : done)
+        t->callback(t);
+    return ok ? 0 : LIBUSB_ERROR_NO_DEVICE;
 }

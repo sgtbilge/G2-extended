@@ -29,6 +29,7 @@
 // (its mirror follows the bridge); events for them go to the other editors.
 #pragma once
 
+#include "g2/proto/link.hpp"
 #include "g2/proto/state.hpp"
 
 #include <cstdint>
@@ -68,25 +69,9 @@ enum class RefuseReason : u8 {
     ServerFull = 3,
 };
 
-enum class PanelAnalogControl : u8 {
-    PitchStick = 0,   // 0..1, 0.5 = center (spring-driven)
-    ModWheel = 1,     // 0..1 (non-sprung stone wheel)
-    GlobalWheel1 = 2, // 0..1 (non-sprung stone wheel, G2X)
-    GlobalWheel2 = 3, // 0..1 (non-sprung stone wheel, G2X)
-};
-
-constexpr bool isValidPanelAnalogControl(u8 v)
-{
-    return v <= static_cast<u8>(PanelAnalogControl::GlobalWheel2);
-}
-
-struct PanelWheels {
-    bool valid = false;
-    float modWheel = 0.5f;
-    float globalWheel1 = 0.5f;
-    float globalWheel2 = 0.5f;
-    float pitchStick = 0.5f; // spring-driven: 0.5 = center (never persisted)
-};
+using proto::isValidPanelAnalogControl;
+using proto::PanelAnalogControl;
+using proto::PanelWheels;
 
 // SynthLink calls, in Op messages (arguments in this order, slots as u8).
 enum class Op : u8 {

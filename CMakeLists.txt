@@ -55,17 +55,26 @@ if(G2_BUILD_PLUGIN)
     SOURCES ${PROJECT_SOURCE_DIR}/assets/clavia/panels.json)
   set_target_properties(G2SkinData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+  # Headless application layer (X-40): PatchDocument, SynthSync, CableLayout, and
+  # LiveLedsCore depend only on juce_events and juce_data_structures (no GUI/Skin/ModulePainter),
+  # so unit tests can exercise PatchDocument and SynthSync directly against LocalLink::virtualG2().
+  add_library(g2app STATIC
+    ${PROJECT_SOURCE_DIR}/ui/PatchDocument.cpp
+    ${PROJECT_SOURCE_DIR}/ui/SynthSync.cpp
+    ${PROJECT_SOURCE_DIR}/ui/CableLayout.cpp
+    ${PROJECT_SOURCE_DIR}/ui/LiveLedsCore.cpp)
+  target_include_directories(g2app PUBLIC ${PROJECT_SOURCE_DIR}/ui)
+  target_link_libraries(g2app PUBLIC g2bridgelib juce::juce_events juce::juce_data_structures)
+  set_target_properties(g2app PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
   # UI sources shared by the plugin/app and the render tool.
   set(G2_UI_SOURCES
     ${PROJECT_SOURCE_DIR}/ui/Skin.cpp
     ${PROJECT_SOURCE_DIR}/ui/ModulePainter.cpp
     ${PROJECT_SOURCE_DIR}/ui/ModernIcons.cpp
     ${PROJECT_SOURCE_DIR}/ui/SpecialControls.cpp
-    ${PROJECT_SOURCE_DIR}/ui/CableLayout.cpp
-    ${PROJECT_SOURCE_DIR}/ui/SynthSync.cpp
     ${PROJECT_SOURCE_DIR}/ui/LiveLeds.cpp
     ${PROJECT_SOURCE_DIR}/ui/PatchLibrary.cpp
-    ${PROJECT_SOURCE_DIR}/ui/PatchDocument.cpp
     ${PROJECT_SOURCE_DIR}/ui/AreaView.cpp
     ${PROJECT_SOURCE_DIR}/ui/AssignMenus.cpp
     ${PROJECT_SOURCE_DIR}/ui/ModuleBrowser.cpp

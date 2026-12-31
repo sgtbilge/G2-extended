@@ -501,6 +501,7 @@ int checkAudition()
 int main(int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juce;
+    g2ui::registerGuiLedSpecProvider();
     const juce::StringArray args(argv + 1, argc - 1);
     try {
         if (args.size() >= 2 && args[0] == "modules") {

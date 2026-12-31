@@ -25,7 +25,7 @@
 
 namespace g2::bridge {
 
-class BridgeLink final : public proto::SynthLink {
+class BridgeLink final : public proto::SynthLink, public proto::PanelControl {
 public:
     enum class LinkState : u8 {
         Disconnected = 0,
@@ -101,9 +101,12 @@ public:
     void setSynthSettings(const proto::SynthSettings& settings) override;
     void edit(int slot, std::vector<proto::Molecule> molecules) override;
 
+    proto::PanelControl* panelControl() override { return this; }
+    const proto::PanelControl* panelControl() const override { return this; }
+
     // Live stone wheel state reported by a bridge hosting an emulated G2 (if any).
-    const PanelWheels& panelWheels() const { return panelWheels_; }
-    void setPanelAnalog(PanelAnalogControl control, float value);
+    const PanelWheels& panelWheels() const override { return panelWheels_; }
+    void setPanelAnalog(PanelAnalogControl control, float value) override;
 
 private:
     struct ResolveJob {

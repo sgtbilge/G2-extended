@@ -51,6 +51,7 @@ target_compile_definitions(G2Editor PUBLIC
 
 target_link_libraries(G2Editor
   PRIVATE
+    g2app
     g2bridgelib # with g2proto and g2core
     G2SkinData
     g2clavia # the Classic look, from the user's download

@@ -45,10 +45,14 @@ struct LibusbTransport::Impl {
     // the client's thread, under deviceMutex.
     std::mutex deviceMutex;
     libusb_device_handle* handle = nullptr;
+    std::atomic<libusb_device*> openDevice{nullptr}; // lock-free identity check for onHotplug (X-06)
+    std::atomic<bool> deviceClosing{false};
     std::uint8_t interruptIn = 0x81, bulkIn = 0x82, bulkOut = 0x03;
     int interruptSize = 16;
 
-    // I/O thread only.
+    // Transfer & protocol state: guarded by stateMutex because libusb callbacks
+    // may also execute on the client thread inside synchronous libusb_bulk_transfer (X-06).
+    std::mutex stateMutex;
     libusb_transfer* interrupt = nullptr;
     libusb_transfer* bulk = nullptr;
     std::vector<std::uint8_t> interruptBuffer, bulkBuffer;
@@ -85,11 +89,11 @@ struct LibusbTransport::Impl {
     void run();
     void tryOpen();
     void closeDevice();
-    void submitInterrupt();
-    void startBulk(std::size_t length);
-    void readBulk();
-    void received(std::vector<std::uint8_t> data);
-    void giveUp(std::string why);
+    void submitInterruptLocked();
+    void startBulkLocked(std::size_t length);
+    void readBulkLocked();
+    void receivedLocked(std::vector<std::uint8_t> data);
+    void giveUpLocked(std::string why);
 
     static void LIBUSB_CALL onInterrupt(libusb_transfer* t);
     static void LIBUSB_CALL onBulk(libusb_transfer* t);
@@ -200,50 +204,84 @@ void LibusbTransport::Impl::tryOpen()
     {
         const std::lock_guard lock(deviceMutex);
         handle = h;
+        openDevice.store(libusb_get_device(h), std::memory_order_release);
+        deviceClosing.store(false, std::memory_order_release);
     }
     setError({});
-    interrupt = libusb_alloc_transfer(0);
-    bulk = libusb_alloc_transfer(0);
-    mismatches = 0;
-    goneHint = false;
-    announced = true;
-    push(Kind::Arrived);
-    submitInterrupt();
+    {
+        const std::lock_guard lock(stateMutex);
+        interrupt = libusb_alloc_transfer(0);
+        bulk = libusb_alloc_transfer(0);
+        mismatches = 0;
+        closing = false;
+        goneHint = false;
+        announced = true;
+        push(Kind::Arrived);
+        submitInterruptLocked();
+    }
 }
 
 void LibusbTransport::Impl::closeDevice()
 {
-    if (!handle)
+    libusb_device_handle* h = nullptr;
+    {
+        const std::lock_guard lock(deviceMutex);
+        h = handle;
+    }
+    if (!h)
         return;
-    // Cancel what is pending and let the callbacks run.
-    closing = true;
-    if (interruptActive)
-        libusb_cancel_transfer(interrupt);
-    if (bulkActive)
-        libusb_cancel_transfer(bulk);
-    for (int i = 0; i < 100 && (interruptActive || bulkActive); ++i) {
+
+    // Cancel what is pending and let the callbacks run without holding stateMutex across handle_events (X-06).
+    libusb_transfer* cancelInt = nullptr;
+    libusb_transfer* cancelBulk = nullptr;
+    {
+        const std::lock_guard lock(stateMutex);
+        closing = true;
+        deviceClosing.store(true, std::memory_order_release);
+        if (interruptActive)
+            cancelInt = interrupt;
+        if (bulkActive)
+            cancelBulk = bulk;
+    }
+    if (cancelInt)
+        libusb_cancel_transfer(cancelInt);
+    if (cancelBulk)
+        libusb_cancel_transfer(cancelBulk);
+    for (int i = 0; i < 100; ++i) {
+        bool stillActive = false;
+        {
+            const std::lock_guard lock(stateMutex);
+            stillActive = interruptActive || bulkActive;
+        }
+        if (!stillActive)
+            break;
         timeval tv{0, 10'000};
         libusb_handle_events_timeout_completed(ctx, &tv, nullptr);
     }
-    libusb_release_interface(handle, 0);
+    libusb_release_interface(h, 0);
     {
         const std::lock_guard lock(deviceMutex);
+        openDevice.store(nullptr, std::memory_order_release);
         libusb_close(handle);
         handle = nullptr;
     }
-    if (!interruptActive)
-        libusb_free_transfer(interrupt);
-    if (!bulkActive)
-        libusb_free_transfer(bulk);
-    interrupt = bulk = nullptr;
-    interruptActive = bulkActive = false;
-    closing = false;
-    if (announced)
-        push(Kind::Removed);
-    announced = false;
+    {
+        const std::lock_guard lock(stateMutex);
+        if (!interruptActive && interrupt)
+            libusb_free_transfer(interrupt);
+        if (!bulkActive && bulk)
+            libusb_free_transfer(bulk);
+        interrupt = bulk = nullptr;
+        interruptActive = bulkActive = false;
+        closing = false;
+        deviceClosing.store(false, std::memory_order_release);
+        if (announced)
+            push(Kind::Removed);
+        announced = false;
+    }
 }
 
-void LibusbTransport::Impl::submitInterrupt()
+void LibusbTransport::Impl::submitInterruptLocked()
 {
     if (!handle || !interrupt || closing)
         return;
@@ -256,14 +294,14 @@ void LibusbTransport::Impl::submitInterrupt()
         goneHint = true;
 }
 
-void LibusbTransport::Impl::startBulk(std::size_t length)
+void LibusbTransport::Impl::startBulkLocked(std::size_t length)
 {
     bulkLength = length;
     bulkDeadline = clock() + std::chrono::milliseconds(timeouts.readTotalMs);
-    readBulk();
+    readBulkLocked();
 }
 
-void LibusbTransport::Impl::readBulk()
+void LibusbTransport::Impl::readBulkLocked()
 {
     if (!handle || !bulk || closing)
         return;
@@ -276,7 +314,7 @@ void LibusbTransport::Impl::readBulk()
         goneHint = true;
 }
 
-void LibusbTransport::Impl::received(std::vector<std::uint8_t> data)
+void LibusbTransport::Impl::receivedLocked(std::vector<std::uint8_t> data)
 {
     // Not in Clavia, which takes the read as the announced length: a read of
     // another length is the sign of a G2 out of step with its host (one message
@@ -294,7 +332,7 @@ void LibusbTransport::Impl::received(std::vector<std::uint8_t> data)
     push(Kind::Bulk, std::move(data));
 }
 
-void LibusbTransport::Impl::giveUp(std::string why)
+void LibusbTransport::Impl::giveUpLocked(std::string why)
 {
     setError(std::move(why) + "; switch the G2 off and on, or unplug it, to connect again");
     waitForReplug = true;
@@ -304,6 +342,7 @@ void LibusbTransport::Impl::giveUp(std::string why)
 void LIBUSB_CALL LibusbTransport::Impl::onInterrupt(libusb_transfer* t)
 {
     auto& self = *static_cast<Impl*>(t->user_data);
+    const std::lock_guard lock(self.stateMutex);
     self.interruptActive = false;
     switch (t->status) {
     case LIBUSB_TRANSFER_COMPLETED: {
@@ -313,15 +352,15 @@ void LIBUSB_CALL LibusbTransport::Impl::onInterrupt(libusb_transfer* t)
         self.push(Kind::Interrupt, std::move(packet));
         // An extended message: its bulk-IN transfer comes before the next packet.
         if (i.kind == proto::Interrupt::Kind::Extended && i.length > 0)
-            self.startBulk(i.length);
+            self.startBulkLocked(i.length);
         else
-            self.submitInterrupt();
+            self.submitInterruptLocked();
         return;
     }
     case LIBUSB_TRANSFER_CANCELLED:
         return; // closing
     case LIBUSB_TRANSFER_TIMED_OUT:
-        self.submitInterrupt();
+        self.submitInterruptLocked();
         return;
     default: // NO_DEVICE, ERROR, STALL, OVERFLOW
         self.goneHint = true;
@@ -332,12 +371,13 @@ void LIBUSB_CALL LibusbTransport::Impl::onInterrupt(libusb_transfer* t)
 void LIBUSB_CALL LibusbTransport::Impl::onBulk(libusb_transfer* t)
 {
     auto& self = *static_cast<Impl*>(t->user_data);
+    const std::lock_guard lock(self.stateMutex);
     self.bulkActive = false;
     switch (t->status) {
     case LIBUSB_TRANSFER_COMPLETED:
         if (t->actual_length > 0) {
-            self.received(std::vector<std::uint8_t>(t->buffer, t->buffer + t->actual_length));
-            self.submitInterrupt();
+            self.receivedLocked(std::vector<std::uint8_t>(t->buffer, t->buffer + t->actual_length));
+            self.submitInterruptLocked();
             return;
         }
         [[fallthrough]];
@@ -349,10 +389,10 @@ void LIBUSB_CALL LibusbTransport::Impl::onBulk(libusb_transfer* t)
         // as an empty one. A G2 sends one or two zero-length packets before
         // most messages.
         if (self.clock() < self.bulkDeadline)
-            self.readBulk();
+            self.readBulkLocked();
         else
-            self.giveUp("the G2 announced a message and sent nothing for " + std::to_string(self.timeouts.readTotalMs)
-                        + " ms");
+            self.giveUpLocked("the G2 announced a message and sent nothing for " + std::to_string(self.timeouts.readTotalMs)
+                              + " ms");
         return;
     case LIBUSB_TRANSFER_CANCELLED:
         return;
@@ -360,8 +400,8 @@ void LIBUSB_CALL LibusbTransport::Impl::onBulk(libusb_transfer* t)
         self.goneHint = true;
         return;
     default: // STALL, OVERFLOW: like any other error, Clavia's XUSBError
-        self.giveUp(std::string("reading from the G2 failed (")
-                    + (t->status == LIBUSB_TRANSFER_STALL ? "stall" : "overflow") + ")");
+        self.giveUpLocked(std::string("reading from the G2 failed (")
+                          + (t->status == LIBUSB_TRANSFER_STALL ? "stall" : "overflow") + ")");
         return;
     }
 }
@@ -373,7 +413,7 @@ int LIBUSB_CALL LibusbTransport::Impl::onHotplug(libusb_context*, libusb_device*
         self.arrivedHint = true;
     } else {
         self.waitForReplug = false;
-        if (self.handle && libusb_get_device(self.handle) == device)
+        if (self.openDevice.load(std::memory_order_acquire) == device)
             self.goneHint = true;
     }
     return 0; // keep the callback
@@ -433,7 +473,7 @@ bool LibusbTransport::send(std::span<const std::uint8_t> frame)
         return false;
     }
     const std::lock_guard lock(impl_->deviceMutex);
-    if (!impl_->handle)
+    if (!impl_->handle || impl_->deviceClosing.load(std::memory_order_acquire))
         return false;
     std::vector<std::uint8_t> data(frame.begin(), frame.end());
     int sent = 0;

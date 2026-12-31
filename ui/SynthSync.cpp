@@ -2,15 +2,13 @@
 
 #include "PerfSync.h"
 
-#include "ModulePainter.h"
-#include "Skin.h"
-
 #include "g2/bridge/bridge_link.hpp"
 #include "g2/proto/emulator.hpp"
 #include "g2/edit.hpp"
 #include "g2/proto/state.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -80,14 +78,47 @@ void SynthSync::startLink(std::unique_ptr<g2::proto::SynthLink> link, Kind kind)
     sendChangeMessage();
 }
 
+namespace {
+
+struct UsbLogStore {
+    std::atomic<bool> fallback{false};
+    std::function<bool()> get;
+    std::function<void(bool)> set;
+};
+
+UsbLogStore& usbLogStore()
+{
+    static UsbLogStore s;
+    return s;
+}
+
+} // namespace
+
+void SynthSync::setUsbLogStore(std::function<bool()> getter, std::function<void(bool)> setter)
+{
+    auto& s = usbLogStore();
+    s.get = std::move(getter);
+    s.set = std::move(setter);
+}
+
 bool SynthSync::fullUsbLog()
 {
-    return userSettings().getBoolValue("fullUsbLog", false);
+    auto& s = usbLogStore();
+    return s.get ? s.get() : s.fallback.load(std::memory_order_relaxed);
 }
 
 void SynthSync::setFullUsbLog(bool on)
 {
-    userSettings().setValue("fullUsbLog", on);
+    auto& s = usbLogStore();
+    if (s.set)
+        s.set(on);
+    else
+        s.fallback.store(on, std::memory_order_relaxed);
+}
+
+void SynthSync::tickNow()
+{
+    timerCallback();
 }
 
 void SynthSync::connectG2()
@@ -947,19 +978,20 @@ void SynthSync::animateVirtualLeds()
     std::vector<std::uint8_t> leds(ledMap_.single.size());
     for (std::size_t i = 0; i < leds.size(); ++i)
         leds[i] = static_cast<std::uint8_t>(std::fmod(t * 2.0 + static_cast<double>(i) * 0.37, 1.0) < 0.5 ? 3 : 0);
+    const auto& specProvider = defaultLedSpecProvider();
     std::vector<std::uint16_t> meters(ledMap_.multi.size());
     for (std::size_t i = 0; i < meters.size(); ++i) {
         const auto& g = ledMap_.multi[i];
         const auto* m = doc_.patch().area(g.location).find(g.module);
-        const auto* panel = m ? ModulePainter::panelFor(*m) : nullptr;
         int count = 0;
         bool vu = false;
-        if (panel)
-            for (const auto& e : panel->elements)
-                if ((e.kind == "Led" || e.kind == "MiniVU") && e.groupId == g.group) {
-                    ++count;
-                    vu |= e.kind == "MiniVU";
-                }
+        if (m && specProvider) {
+            const auto specs = specProvider(*m);
+            if (g.group >= 0 && static_cast<std::size_t>(g.group) < specs.size()) {
+                count = specs[static_cast<std::size_t>(g.group)].count;
+                vu = specs[static_cast<std::size_t>(g.group)].isVu;
+            }
+        }
         if (vu) // a level swinging up to clip now and then
             meters[i] = static_cast<std::uint16_t>(juce::jlimit(0.0, 130.0, 64.0 + 66.0 * std::sin(t * 2.2 + static_cast<double>(i))));
         else    // a strip: the lit LED walks along

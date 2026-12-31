@@ -68,6 +68,10 @@ void cancelTakes(std::chrono::milliseconds delay);
 // closes its device. The I/O thread held there counts as idle.
 void holdCancelUntilStopped();
 
+// Simulates real libusb calling transfer/hotplug callbacks on the client thread
+// inside synchronous libusb_bulk_transfer (X-06 regression test).
+void pumpCallbacksInBulkWrite(bool on);
+
 struct Stats {
     std::vector<std::string> calls; // "open", "reset", "claim", "close"
     int scans = 0;                  // device lists asked for

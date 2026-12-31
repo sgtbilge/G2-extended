@@ -3,19 +3,64 @@
 #include "CableLayout.h"
 #include "g2/firmware.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
 namespace g2ui {
 
+namespace {
+
+std::size_t approximateAreaBytes(const g2::Area& area)
+{
+    std::size_t bytes = area.modules.size() * sizeof(g2::Module) + area.cables.size() * sizeof(g2::Cable);
+    for (const auto& m : area.modules) {
+        bytes += m.name.capacity() + m.modes.capacity();
+        for (const auto& vp : m.params)
+            bytes += vp.capacity();
+    }
+    return bytes;
+}
+
+std::size_t approximatePatchBytes(const g2::Patch& p)
+{
+    std::size_t bytes = sizeof(g2::Patch) + approximateAreaBytes(p.va) + approximateAreaBytes(p.fx);
+    bytes += p.knobs.capacity() * sizeof(std::optional<g2::KnobAssign>);
+    bytes += p.morphs.capacity() * sizeof(g2::MorphVariation);
+    bytes += p.controllers.capacity() * sizeof(g2::CtrlAssign);
+    bytes += p.notes.capacity();
+    for (const auto& s : p.settings) {
+        for (const auto& vp : s.params)
+            bytes += vp.capacity();
+    }
+    return bytes;
+}
+
+} // namespace
+
 // An undo step holds the edited patch before and after the edit (and, in a
-// performance, its slot): patches are small, and snapshots can't get out of
-// sync with the model. It also holds what the edit recorded (the original's
-// molecules and their inverses), which a synth gets on undo and redo.
+// performance, its slot), plus the recorded molecules (g2/live.hpp).
+// External live edits (synth panel, tablet, DAW automation) are rebased into
+// stored steps so undoing an editor action preserves them (X-14), and each step
+// reports its approximate byte footprint to JUCE's UndoManager budget (X-22).
 class PatchDocument::Step : public juce::UndoableAction {
 public:
-    Step(PatchDocument& doc, int slot, g2::Patch before, g2::Patch after, g2::live::Edit edit)
-        : doc_(doc), slot_(slot), before_(std::move(before)), after_(std::move(after)), edit_(std::move(edit)) {}
+    Step(PatchDocument& doc, int slot, int historySlot, g2::Patch before, g2::Patch after, g2::live::Edit edit)
+        : doc_(doc),
+          slot_(slot),
+          historySlot_(historySlot),
+          before_(std::move(before)),
+          after_(std::move(after)),
+          edit_(std::move(edit))
+    {
+        recomputeBytes();
+        doc_.registerStep(historySlot_, this);
+    }
+
+    ~Step() override
+    {
+        doc_.unregisterStep(historySlot_, this);
+    }
 
     bool perform() override
     {
@@ -27,23 +72,87 @@ public:
         doc_.replace(slot_, before_, &edit_, true);
         return true;
     }
-    int getSizeInUnits() override { return 1; }
+    int getSizeInUnits() override
+    {
+        return static_cast<int>(std::clamp<std::size_t>(bytes_, 256u, 4u * 1024u * 1024u));
+    }
 
-    void setAfter(g2::Patch after) { after_ = std::move(after); }
+    std::size_t bytes() const { return bytes_; }
+
+    void setAfter(g2::Patch after)
+    {
+        after_ = std::move(after);
+        recomputeBytes();
+    }
     void addEdit(const g2::live::Edit& more) { edit_.append(more); }
 
+    // Rebase an external live edit (synth panel / tablet / DAW automation) onto both
+    // snapshots so undoing or redoing this step preserves the live change (X-14).
+    void rebaseLive(const std::function<void(g2::Patch&)>& edit)
+    {
+        auto applyBestEffort = [&](g2::Patch& target) {
+            g2::Patch copy = target;
+            try {
+                edit(copy);
+                target = std::move(copy);
+            } catch (...) {
+                // Target snapshot may predate or lack the module touched by the live edit.
+            }
+        };
+        applyBestEffort(before_);
+        applyBestEffort(after_);
+        recomputeBytes();
+    }
+
 private:
+    void recomputeBytes()
+    {
+        bytes_ = sizeof(Step) + approximatePatchBytes(before_) + approximatePatchBytes(after_);
+    }
+
     PatchDocument& doc_;
     int slot_;
+    int historySlot_;
     g2::Patch before_, after_;
     g2::live::Edit edit_;
+    std::size_t bytes_ = 0;
 };
 
 PatchDocument::PatchDocument()
     : patch_(g2::Patch::makeDefault())
 {
+    setMaxUndoHistoryBytes(kMaxUndoBytesPerSlot);
+}
+
+void PatchDocument::setMaxUndoHistoryBytes(std::size_t maxBytes)
+{
+    maxUndoBytes_ = std::clamp<std::size_t>(maxBytes, 4096u, 64u * 1024u * 1024u);
     for (auto& u : undo_)
-        u.setMaxNumberOfStoredUnits(30000, 200);
+        u.setMaxNumberOfStoredUnits(static_cast<int>(maxUndoBytes_), 4);
+}
+
+void PatchDocument::registerStep(int historySlot, Step* step)
+{
+    if (historySlot >= 0 && historySlot < 4 && step)
+        liveSteps_[static_cast<std::size_t>(historySlot)].push_back(step);
+}
+
+void PatchDocument::unregisterStep(int historySlot, Step* step)
+{
+    if (historySlot >= 0 && historySlot < 4 && step) {
+        auto& v = liveSteps_[static_cast<std::size_t>(historySlot)];
+        v.erase(std::remove(v.begin(), v.end(), step), v.end());
+    }
+    if (lastStep_ == step)
+        lastStep_ = nullptr;
+}
+
+void PatchDocument::rebaseLiveSteps(int historySlot, const std::function<void(g2::Patch&)>& edit)
+{
+    if (historySlot < 0 || historySlot >= 4)
+        return;
+    for (Step* step : liveSteps_[static_cast<std::size_t>(historySlot)])
+        step->rebaseLive(edit);
 }
 
 void PatchDocument::replace(int slot, const g2::Patch& p, const g2::live::Edit* edit, bool undo)
@@ -101,8 +210,9 @@ bool PatchDocument::perform(const juce::String& name, const std::function<void(g
             *error = e.what();
         return false;
     }
+    const int histSlot = perf_ ? slot_ : 0;
     history().beginNewTransaction(name);
-    auto* step = new Step(*this, slot_, patch(), std::move(next), std::move(recorded));
+    auto* step = new Step(*this, slot_, histSlot, patch(), std::move(next), std::move(recorded));
     if (!history().perform(step, name))
         return false;
     lastStep_ = step;
@@ -140,6 +250,8 @@ bool PatchDocument::performLive(const std::function<void(g2::Patch&)>& edit)
     } catch (const std::exception&) {
         return false;
     }
+    // Rebase live changes into stored undo/redo steps so future Undo/Redo preserves them (X-14).
+    rebaseLiveSteps(perf_ ? slot_ : 0, edit);
     replace(slot_, next);
     return true;
 }
@@ -173,6 +285,7 @@ bool PatchDocument::performLiveOnSlot(int slot, const std::function<void(g2::Pat
         return false;
     }
     perf_->slots[static_cast<std::size_t>(slot)] = std::move(next);
+    rebaseLiveSteps(slot, edit);
     dirty_ = true;
     edited(slot);
     sendChangeMessage();
@@ -220,6 +333,15 @@ bool PatchDocument::redo()
     endCoalescing();
     lastStep_ = nullptr;
     return history().redo();
+}
+
+std::size_t PatchDocument::undoHistoryBytes() const
+{
+    const auto& steps = liveSteps_[static_cast<std::size_t>(perf_ ? slot_ : 0)];
+    std::size_t total = 0;
+    for (const Step* s : steps)
+        total += s->bytes();
+    return total;
 }
 
 void PatchDocument::setVariation(int v)

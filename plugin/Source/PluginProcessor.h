@@ -6,6 +6,7 @@
 #include "MidiForwarder.h"
 #include "PatchDocument.h"
 #include "HostClock.h"
+#include "ProjectState.h"
 #include "SoundEngine.h"
 #include "SynthSync.h"
 #include "UsbNoteTracker.h"
@@ -112,9 +113,11 @@ private:
     static BusesProperties buses();
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void timerCallback() override; // keeps the emulated G2's flash in the state
-    void loadState(std::vector<std::uint8_t> bytes);
+    void loadState(std::vector<std::uint8_t> bytes, std::uint64_t loadSeq);
     std::vector<std::uint8_t> encodeState() const;
     void refreshState();
+    void scheduleStateRefresh();
+    void flushStateIfDirty();
     // Swaps the emulated G2's engine (nullptr: none) while the audio thread
     // does not run; the old one is destroyed here, on the message thread.
     void setEmulated(std::unique_ptr<SoundEngine> engine);
@@ -129,8 +132,10 @@ private:
     // Starts the emulated G2 if it should run (it ran when the project was saved, or a new instance), does not run
     // yet, and the G2 OS is known.
     void autoStartEmulator();
-    // The running emulated G2's flash into the state.
+    // The running emulated G2's flash into the state (synchronously for teardown/restart,
+    // or gzipped/base64-encoded on a worker thread during periodic timer captures, X-41).
     void captureFlash();
+    void captureFlashAsync();
     std::vector<std::uint8_t> startingFlash() const;
     // The running emulated G2 takes the buffer the settings ask for, and the host learns the new latency.
     void applyBuffer();
@@ -139,6 +144,9 @@ private:
     std::thread expansionTest_;
     std::atomic<bool> stopExpansionTest_{false};
     bool testingExpansion_ = false;
+    std::thread flashCompressThread_;
+    bool flashCompressing_ = false;
+    std::uint64_t flashCaptureEpoch_ = 0;
     int dropoutsShown_ = 0; // as the editor last heard of them
 #endif
 
@@ -157,10 +165,10 @@ private:
     int emulatedSentGeneration_ = -1; // the document (PatchDocument::generation) last sent to the emulated G2, -1: none
     bool emulatedLocal_ = false; // its system settings applied once it was up (applySynthSettings)
     bool emulatedFresh_ = false; // it started from an erased memory and has not got a factory G2's settings yet
-    // In the state: whether the emulated G2 runs (it starts again with the project), and its flash (gzip): each
-    // plugin instance keeps its own synth memory in the host's project.
+    // In the state: whether the emulated G2 runs (it starts again with the project), and its flash (gzip + cached
+    // base64 in projectState_): each plugin instance keeps its own synth memory in the host's project.
     bool emulatorWanted_ = true;
-    juce::MemoryBlock flashGz_;
+    mutable g2io::ProjectState projectState_;
     // Diagnostics: a file named "capture" in G2fresh's settings folder makes the plugin record 20 s of its output
     // to "G2fresh capture.wav" on the Desktop (with the dropouts counted), for checking what a host hears.
     std::vector<float> capture_; // interleaved stereo
@@ -213,6 +221,19 @@ private:
     std::atomic<bool> usbNoteBridgeActive_{false};
     g2ui::UsbNoteTracker usbNotes_;
     g2ui::LiveMidiTracker liveMidi_;   // lock-free live MIDI key/expression state for LiveView
+    struct StateRefreshTimer final : juce::Timer {
+        explicit StateRefreshTimer(G2EditorProcessor& o) : owner(o) {}
+        void timerCallback() override
+        {
+            stopTimer();
+            owner.flushStateIfDirty();
+        }
+        G2EditorProcessor& owner;
+    };
+    StateRefreshTimer stateRefreshTimer_{*this};
+    bool stateDirty_ = false;
+    std::atomic<std::uint64_t> stateLoadSeq_{0};
+    std::uint64_t appliedStateLoadSeq_ = 0;
     juce::SpinLock stateLock_;
     std::vector<std::uint8_t> stateBytes_; // the patch as a .pch2, for the host
     bool preserveCorruptState_ = false;    // keep original stateBytes_ until the user edits after a failed restore (X-13)

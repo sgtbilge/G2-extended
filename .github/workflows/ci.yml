@@ -182,6 +182,29 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Headless no-emulator build (X-45): verifies g2bridge, libg2usb, and tests compile and pass
+  # with -DG2_BUILD_EMU=OFF -DG2_BUILD_PLUGIN=OFF (matching the Raspberry Pi bridge build).
+  build-noemu:
+    needs: version
+    name: Linux headless (no-emu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libudev-dev
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DG2_BUILD_EMU=OFF -DG2_BUILD_PLUGIN=OFF
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
   # A v* tag: the packages of the three builds, attached to a draft release named after the tag. Publishing the
   # draft is done by hand (docs/RELEASING.md).
   release:

@@ -44,9 +44,12 @@ public:
     // A G2 on USB, through the g2bridge process (started if needed).
     void connectG2();
     // Whether the bridge's USB log includes patch contents (off: redacted).
-    // Saved in the user's settings; applies when the bridge next starts.
+    // Saved in the user's settings when setUsbLogStore is wired; defaults to in-memory for headless g2app tests.
     static bool fullUsbLog();
     static void setFullUsbLog(bool on);
+    static void setUsbLogStore(std::function<bool()> getter, std::function<void(bool)> setter);
+    // Pumps the underlying SynthLink once synchronously (for deterministic g2app unit tests).
+    void tickNow();
     // The virtual G2: try the synth features without hardware.
     void connectVirtual();
     // The emulated G2 (the user's own G2 OS running in G2fresh, which plays

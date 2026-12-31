@@ -73,9 +73,13 @@ public:
     bool undo();
     bool redo();
     // Per patch: in a performance each slot has its own history, as each of the original's patches (CUndoRedo in
-    // CPatch; the audit's U1).
+    // CPatch; the audit's U1). Bounded by a per-slot byte budget (X-22).
+    static constexpr std::size_t kMaxUndoBytesPerSlot = 16u * 1024u * 1024u;
     bool canUndo() const { return history().canUndo(); }
     bool canRedo() const { return history().canRedo(); }
+    std::size_t undoHistoryBytes() const;
+    std::size_t maxUndoHistoryBytes() const { return maxUndoBytes_; }
+    void setMaxUndoHistoryBytes(std::size_t maxBytes);
 
     // The user variation (0..7) last chosen.
     int variation() const { return variation_; }
@@ -186,6 +190,9 @@ public:
 
 private:
     class Step;
+    void registerStep(int historySlot, Step* step);
+    void unregisterStep(int historySlot, Step* step);
+    void rebaseLiveSteps(int historySlot, const std::function<void(g2::Patch&)>& edit);
     void replace(int slot, const g2::Patch& p, const g2::live::Edit* edit = nullptr, bool undo = false);
     void edited(int slot, const g2::live::Edit* edit = nullptr, bool undo = false)
     {
@@ -200,7 +207,9 @@ private:
     g2::Patch patch_;
     std::optional<g2::Performance> perf_;
     int slot_ = 0;
-    std::array<juce::UndoManager, 4> undo_; // one per slot; a patch uses the first
+    std::size_t maxUndoBytes_ = kMaxUndoBytesPerSlot;
+    std::array<std::vector<Step*>, 4> liveSteps_; // non-owning pointers registered by Step ctor/dtor (X-14, X-22)
+    std::array<juce::UndoManager, 4> undo_;       // one per slot; a patch uses the first (destroyed before liveSteps_)
     juce::UndoManager& history() { return undo_[static_cast<std::size_t>(perf_ ? slot_ : 0)]; }
     const juce::UndoManager& history() const { return undo_[static_cast<std::size_t>(perf_ ? slot_ : 0)]; }
     juce::String coalesceKey_;

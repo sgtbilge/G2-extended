@@ -7,17 +7,31 @@
 //   of several LEDs (a strip) or with a VU meter is fed by the 0x3A stream;
 // - entries run over the VA modules then the FX modules, each by module
 //   index, one entry per group of the module, at most 40 per stream.
+//
+// Plain non-GUI header (part of g2app, X-40): panel metadata is injected via
+// setDefaultLedSpecProvider() from the GUI layer so SynthSync and tests have
+// no dependency on Skin or ModulePainter.
 #pragma once
-
-#include "Skin.h"
 
 #include "g2/patch.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
 namespace g2ui {
+
+struct LedGroupSpec {
+    int count = 0;     // number of LED / VU elements in this group
+    bool isVu = false; // true if group contains a MiniVU meter
+    bool isMulti() const { return isVu || count > 1; }
+};
+
+using LedSpecProvider = std::function<std::vector<LedGroupSpec>(const g2::Module&)>;
+
+void setDefaultLedSpecProvider(LedSpecProvider provider);
+const LedSpecProvider& defaultLedSpecProvider();
 
 struct LedGroup {
     g2::Location location = g2::Location::Va;
@@ -29,10 +43,9 @@ struct LedMap {
     std::vector<LedGroup> single; // 0x39 entries
     std::vector<LedGroup> multi;  // 0x3A entries
 };
-LedMap ledMap(const g2::Patch& patch);
 
-// A module's LED groups: whether each one is a multi group.
-std::vector<bool> ledGroups(const PanelDef& panel);
+LedMap ledMap(const g2::Patch& patch);
+LedMap ledMap(const g2::Patch& patch, const LedSpecProvider& provider);
 
 // Live LED values for the area views (SynthSync while connected).
 class LiveLeds {

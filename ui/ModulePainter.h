@@ -89,4 +89,9 @@ private:
 void paintClassicGraph(juce::Graphics& g, const ModuleContext& c, const PanelElement& e, juce::Rectangle<int> r);
 void paintModernGraph(juce::Graphics& g, const ModuleContext& c, const PanelElement& e, juce::Rectangle<float> r);
 
+// A module's LED groups: whether each one is a multi group (GUI panel metadata).
+std::vector<bool> ledGroups(const PanelDef& panel);
+// Registers ModulePainter::panelFor as the default LedSpecProvider for g2app's SynthSync/ledMap.
+void registerGuiLedSpecProvider();
+
 } // namespace g2ui

@@ -662,6 +662,13 @@ TEST_CASE("bridge safety: unknown PanelAnalogControl byte is ignored (X-43)")
     s.write(Writer(MessageType::Op).u8(static_cast<u8>(Op::SetPanelAnalog)).u8(99).u16(32768).finish());
     bridge.settle({good.get()}, 80);
     CHECK(calls == 0);
+
+    // BridgeLink exposes the optional PanelControl capability through SynthLink (X-43).
+    g2::proto::SynthLink& asBase = *good;
+    REQUIRE(asBase.panelControl() != nullptr);
+    asBase.panelControl()->setPanelAnalog(PanelAnalogControl::ModWheel, 0.75f);
+    bridge.settle({good.get()}, 80);
+    CHECK(calls == 1);
 }
 
 TEST_CASE("bridge safety: invalid store and delete do not misroute another editor's FlashResult (X-21)")

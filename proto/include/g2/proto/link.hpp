@@ -20,6 +20,35 @@ namespace g2::proto {
 
 class Emulator;
 
+// Front-panel continuous controls synced over links that support panel wheels (e.g. BridgeLink -> Emulated G2).
+enum class PanelAnalogControl : u8 {
+    PitchStick = 0,   // 0..1, 0.5 = center (spring-driven)
+    ModWheel = 1,     // 0..1 (non-sprung stone wheel)
+    GlobalWheel1 = 2, // 0..1 (non-sprung stone wheel, G2X)
+    GlobalWheel2 = 3, // 0..1 (non-sprung stone wheel, G2X)
+};
+
+constexpr bool isValidPanelAnalogControl(u8 v)
+{
+    return v <= static_cast<u8>(PanelAnalogControl::GlobalWheel2);
+}
+
+struct PanelWheels {
+    bool valid = false;
+    float modWheel = 0.5f;
+    float globalWheel1 = 0.5f;
+    float globalWheel2 = 0.5f;
+    float pitchStick = 0.5f; // spring-driven: 0.5 = center (never persisted)
+};
+
+// Optional panel-wheel / pitch-stick capability exposed via SynthLink::panelControl() (X-43).
+class PanelControl {
+public:
+    virtual ~PanelControl() = default;
+    virtual const PanelWheels& panelWheels() const = 0;
+    virtual void setPanelAnalog(PanelAnalogControl control, float value) = 0;
+};
+
 class SynthLink {
 public:
     using Listener = Client::Listener;
@@ -27,6 +56,9 @@ public:
     virtual ~SynthLink() = default;
     virtual void setListener(Listener* listener) = 0;
     virtual void tick() = 0;
+
+    virtual PanelControl* panelControl() { return nullptr; }
+    virtual const PanelControl* panelControl() const { return nullptr; }
 
     virtual Status status() const = 0;
     bool connected() const { return status() == Status::Connected; }
