@@ -1,0 +1,2 @@
+# Allow non-root access to Clavia Nord Modular G2 / G2X / G2 Engine USB
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0ffc", ATTRS{idProduct}=="0002", MODE="0660", GROUP="plugdev"

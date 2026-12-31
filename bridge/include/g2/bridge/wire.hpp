@@ -50,6 +50,22 @@ enum class MessageType : u8 {
     Slot = 0x84,
     Applied = 0x85,
     Event = 0x86,
+    PanelAnalog = 0x87, // u8 valid, u16 modWheel, u16 globalWheel1, u16 globalWheel2, [u16 pitchStick] (0..65535 -> 0..1)
+};
+
+enum class PanelAnalogControl : u8 {
+    PitchStick = 0,   // 0..1, 0.5 = center (spring-driven)
+    ModWheel = 1,     // 0..1 (non-sprung stone wheel)
+    GlobalWheel1 = 2, // 0..1 (non-sprung stone wheel, G2X)
+    GlobalWheel2 = 3, // 0..1 (non-sprung stone wheel, G2X)
+};
+
+struct PanelWheels {
+    bool valid = false;
+    float modWheel = 0.5f;
+    float globalWheel1 = 0.5f;
+    float globalWheel2 = 0.5f;
+    float pitchStick = 0.5f; // spring-driven: 0.5 = center (never persisted)
 };
 
 // SynthLink calls, in Op messages (arguments in this order, slots as u8).
@@ -78,6 +94,7 @@ enum class Op : u8 {
     DeleteFromFlash = 22,  // type, bank, prog
     DeleteFlashBank = 23,  // type, bank
     DumpOne = 24,          // (no body)
+    SetPanelAnalog = 25,   // u8 PanelAnalogControl, u16 value (0..65535 -> 0..1)
 };
 
 // Listener callbacks, in Event messages.

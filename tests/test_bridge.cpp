@@ -416,3 +416,162 @@ TEST_CASE("bridge: an editor starts the bridge executable on demand")
     CHECK(gone);
 }
 #endif
+
+TEST_CASE("bridge tcp: parseTcpEndpoint parses host and port variants")
+{
+    std::string host;
+    std::uint16_t port = 0;
+
+    CHECK(parseTcpEndpoint("17620", host, port));
+    CHECK(host == "0.0.0.0");
+    CHECK(port == 17620);
+
+    CHECK(parseTcpEndpoint(":17621", host, port));
+    CHECK(host == "0.0.0.0");
+    CHECK(port == 17621);
+
+    CHECK(parseTcpEndpoint("127.0.0.1:17622", host, port));
+    CHECK(host == "127.0.0.1");
+    CHECK(port == 17622);
+
+    CHECK_FALSE(parseTcpEndpoint("", host, port));
+    CHECK_FALSE(parseTcpEndpoint("127.0.0.1:", host, port));
+    CHECK_FALSE(parseTcpEndpoint("127.0.0.1:99999", host, port));
+    CHECK_FALSE(parseTcpEndpoint("127.0.0.1:abc", host, port));
+}
+
+TEST_CASE("bridge tcp: remote TCP tablet client and local Unix editor stay in sync")
+{
+    const auto sockPath = testSocketPath();
+    BridgeServer::Options so;
+    so.socketPath = sockPath;
+    so.tcpListen = true;
+    so.tcpHost = "127.0.0.1";
+    so.tcpPort = 0; // ephemeral port
+
+    BridgeServer server(LocalLink::virtualG2(), so);
+    REQUIRE(server.start());
+    const std::uint16_t port = server.tcpPort();
+    REQUIRE(port != 0);
+
+    BridgeLink::Options unixOpts;
+    unixOpts.socketPath = sockPath;
+    unixOpts.reconnectMs = 20;
+    BridgeLink unixClient(unixOpts);
+
+    BridgeLink::Options tcpOpts;
+    tcpOpts.socketPath.clear();
+    tcpOpts.tcpHost = "127.0.0.1";
+    tcpOpts.tcpPort = port;
+    tcpOpts.reconnectMs = 20;
+    BridgeLink tcpClient(tcpOpts);
+
+    Recorder rUnix, rTcp;
+    unixClient.setListener(&rUnix);
+    tcpClient.setListener(&rTcp);
+
+    for (int i = 0; i < 4000 && !(unixClient.synced() && tcpClient.synced()); ++i) {
+        server.pump(0);
+        unixClient.tick();
+        tcpClient.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(unixClient.synced());
+    REQUIRE(tcpClient.synced());
+    CHECK(server.clientCount() == 2);
+    CHECK(tcpClient.statusLine() == "G2 V1.50");
+
+    // A variation change from the TCP tablet client propagates to the local Unix editor.
+    tcpClient.selectVariation(0, 3);
+    for (int i = 0; i < 2000 && rUnix.variations == 0; ++i) {
+        server.pump(0);
+        unixClient.tick();
+        tcpClient.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    for (int i = 0; i < 20; ++i) {
+        server.pump(0);
+        unixClient.tick();
+        tcpClient.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(rUnix.variations == 1);
+    CHECK(sameMirror(tcpClient.state(), server.link().state()));
+    CHECK(sameMirror(unixClient.state(), server.link().state()));
+}
+
+TEST_CASE("bridge tcp: persisted emulator wheel positions sync to tablet and remote analog writes reach host")
+{
+    BridgeServer::Options so;
+    so.socketPath.clear();
+    so.tcpListen = true;
+    so.tcpHost = "127.0.0.1";
+    so.tcpPort = 0;
+
+    BridgeServer server(LocalLink::virtualG2(), so);
+    REQUIRE(server.start());
+    // Host advertises persisted stone wheel positions before the tablet connects.
+    server.setPanelWheels({true, 0.82f, 0.25f, 0.71f});
+
+    PanelAnalogControl lastCtrl = PanelAnalogControl::PitchStick;
+    float lastVal = -1.0f;
+    server.setPanelAnalogHandler([&](PanelAnalogControl ctrl, float val) {
+        lastCtrl = ctrl;
+        lastVal = val;
+        if (ctrl == PanelAnalogControl::ModWheel)
+            server.setPanelWheels({true, val, 0.25f, 0.71f, 0.5f});
+        else if (ctrl == PanelAnalogControl::PitchStick)
+            server.setPanelWheels({true, 0.37f, 0.25f, 0.71f, val});
+    });
+
+    BridgeLink::Options tcpOpts;
+    tcpOpts.socketPath.clear();
+    tcpOpts.tcpHost = "127.0.0.1";
+    tcpOpts.tcpPort = server.tcpPort();
+    tcpOpts.reconnectMs = 20;
+    BridgeLink tablet(tcpOpts);
+
+    for (int i = 0; i < 4000 && !(tablet.synced() && tablet.panelWheels().valid); ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(tablet.synced());
+    REQUIRE(tablet.panelWheels().valid);
+    CHECK(std::abs(tablet.panelWheels().modWheel - 0.82f) < 0.001f);
+    CHECK(std::abs(tablet.panelWheels().globalWheel1 - 0.25f) < 0.001f);
+    CHECK(std::abs(tablet.panelWheels().globalWheel2 - 0.71f) < 0.001f);
+
+    // Tablet moves Mod Wheel -> host receives PanelAnalogControl::ModWheel and echoes updated state.
+    tablet.setPanelAnalog(PanelAnalogControl::ModWheel, 0.37f);
+    for (int i = 0; i < 2000 && lastVal < 0.0f; ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    for (int i = 0; i < 20; ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(lastCtrl == PanelAnalogControl::ModWheel);
+    CHECK(std::abs(lastVal - 0.37f) < 0.001f);
+    CHECK(std::abs(tablet.panelWheels().modWheel - 0.37f) < 0.001f);
+
+    // Tablet bends Pitch Stick -> host receives PitchStick and echoes live position.
+    lastVal = -1.0f;
+    tablet.setPanelAnalog(PanelAnalogControl::PitchStick, 0.90f);
+    for (int i = 0; i < 2000 && lastVal < 0.0f; ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    for (int i = 0; i < 20; ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(lastCtrl == PanelAnalogControl::PitchStick);
+    CHECK(std::abs(lastVal - 0.90f) < 0.001f);
+    CHECK(std::abs(tablet.panelWheels().pitchStick - 0.90f) < 0.001f);
+}

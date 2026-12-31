@@ -1,0 +1,15 @@
+[Unit]
+Description=Nord Modular G2 Network Bridge (g2bridge)
+After=network-online.target avahi-daemon.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=g2bridge
+Group=plugdev
+ExecStart=/usr/local/bin/g2bridge --stay --no-unix --listen 0.0.0.0:17620 --verbose
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

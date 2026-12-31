@@ -133,7 +133,7 @@ public:
     void edit(int slot, std::vector<Molecule> molecules) override { client_.edit(slot, std::move(molecules)); }
 
 private:
-    std::unique_ptr<Emulator> emulator_; // virtualG2() only; outlives the transport
+    std::shared_ptr<Emulator> emulator_; // virtualG2() only; outlives the transport
     std::unique_ptr<Transport> transport_;
     SteadyClock clock_;
     Client client_;

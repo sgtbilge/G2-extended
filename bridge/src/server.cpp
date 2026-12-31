@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 
 namespace g2::bridge {
@@ -23,9 +24,25 @@ BridgeServer::~BridgeServer()
 
 bool BridgeServer::start(std::string* error)
 {
-    listener_ = Socket::listen(options_.socketPath, error);
+    if (!options_.socketPath.empty()) {
+        listener_ = Socket::listen(options_.socketPath, error);
+        if (!listener_.valid())
+            return false;
+    }
+    if (options_.tcpListen) {
+        tcpListener_ = Socket::listenTcp(options_.tcpHost, options_.tcpPort, error);
+        if (!tcpListener_.valid()) {
+            listener_.close();
+            return false;
+        }
+    }
+    if (!listener_.valid() && !tcpListener_.valid()) {
+        if (error)
+            *error = "no listener configured";
+        return false;
+    }
     idleSince_ = std::chrono::steady_clock::now();
-    return listener_.valid();
+    return true;
 }
 
 bool BridgeServer::shouldExit() const
@@ -38,7 +55,11 @@ bool BridgeServer::shouldExit() const
 
 void BridgeServer::pump(int waitMs)
 {
-    std::vector<SocketHandle> sockets{listener_.handle()};
+    std::vector<SocketHandle> sockets;
+    if (listener_.valid())
+        sockets.push_back(listener_.handle());
+    if (tcpListener_.valid())
+        sockets.push_back(tcpListener_.handle());
     for (const auto& c : clients_)
         sockets.push_back(c->socket.handle());
     waitReadable(sockets, waitMs);
@@ -60,16 +81,22 @@ void BridgeServer::pump(int waitMs)
 
 void BridgeServer::acceptAll()
 {
-    for (;;) {
-        Socket s = listener_.accept();
-        if (!s.valid())
+    auto drain = [this](Socket& sock) {
+        if (!sock.valid())
             return;
-        auto c = std::make_unique<Editor>();
-        c->id = nextId_++;
-        c->socket = std::move(s);
-        c->since = std::chrono::steady_clock::now();
-        clients_.push_back(std::move(c));
-    }
+        for (;;) {
+            Socket s = sock.accept();
+            if (!s.valid())
+                return;
+            auto c = std::make_unique<Editor>();
+            c->id = nextId_++;
+            c->socket = std::move(s);
+            c->since = std::chrono::steady_clock::now();
+            clients_.push_back(std::move(c));
+        }
+    };
+    drain(listener_);
+    drain(tcpListener_);
 }
 
 void BridgeServer::readAll()
@@ -161,6 +188,8 @@ void BridgeServer::handle(Editor& c, const MessageBuffer::Message& m)
         send(c, Writer(MessageType::Welcome).u16(kProtocolVersion).u32(c.id).finish());
         sendSnapshot(c);
         send(c, statusMessage());
+        if (panelWheels_.valid)
+            send(c, panelAnalogMessage());
         return;
     }
     case MessageType::Op:
@@ -340,6 +369,15 @@ void BridgeServer::execute(Editor& c, Reader& r)
             l.edit(slot, decode(bytes));
         break;
     }
+    case Op::SetPanelAnalog: {
+        const auto ctrl = static_cast<PanelAnalogControl>(r.u8());
+        const auto raw = r.u16();
+        if (!r.failed() && panelAnalogHandler_) {
+            const float val = std::clamp(static_cast<float>(raw) / 65535.0f, 0.0f, 1.0f);
+            panelAnalogHandler_(ctrl, val);
+        }
+        break;
+    }
     default:
         break; // unknown: ignored
     }
@@ -355,6 +393,31 @@ std::vector<std::uint8_t> BridgeServer::statusMessage() const
         .u8(link_->synced() ? 1 : 0)
         .string(link_->statusLine())
         .finish();
+}
+
+std::vector<std::uint8_t> BridgeServer::panelAnalogMessage() const
+{
+    auto enc = [](float v) -> std::uint16_t {
+        return static_cast<std::uint16_t>(
+            std::clamp(static_cast<int>(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f)), 0, 65535));
+    };
+    return Writer(MessageType::PanelAnalog)
+        .u8(panelWheels_.valid ? 1 : 0)
+        .u16(enc(panelWheels_.modWheel))
+        .u16(enc(panelWheels_.globalWheel1))
+        .u16(enc(panelWheels_.globalWheel2))
+        .u16(enc(panelWheels_.pitchStick))
+        .finish();
+}
+
+void BridgeServer::setPanelWheels(const PanelWheels& wheels)
+{
+    panelWheels_.valid = wheels.valid;
+    panelWheels_.modWheel = std::clamp(wheels.modWheel, 0.0f, 1.0f);
+    panelWheels_.globalWheel1 = std::clamp(wheels.globalWheel1, 0.0f, 1.0f);
+    panelWheels_.globalWheel2 = std::clamp(wheels.globalWheel2, 0.0f, 1.0f);
+    panelWheels_.pitchStick = std::clamp(wheels.pitchStick, 0.0f, 1.0f);
+    broadcast(panelAnalogMessage());
 }
 
 void BridgeServer::sendSnapshot(Editor& c)

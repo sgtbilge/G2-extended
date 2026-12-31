@@ -10,11 +10,16 @@
 #define NOMINMAX
 #endif
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <afunix.h>
 #include <windows.h>
 #else
+#include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -60,6 +65,12 @@ bool setNonBlocking(Native s)
 #endif
 }
 
+void setTcpNoDelay(Native s)
+{
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+}
+
 bool makeAddress(const std::string& path, sockaddr_un& address)
 {
     std::memset(&address, 0, sizeof address);
@@ -78,6 +89,33 @@ Native openStream()
 }
 
 } // namespace
+
+bool parseTcpEndpoint(const std::string& spec, std::string& host, std::uint16_t& port)
+{
+    if (spec.empty())
+        return false;
+    std::string h;
+    std::string p;
+    const auto colon = spec.rfind(':');
+    if (colon == std::string::npos) {
+        h = "0.0.0.0";
+        p = spec;
+    } else {
+        h = spec.substr(0, colon);
+        p = spec.substr(colon + 1);
+        if (h.empty())
+            h = "0.0.0.0";
+    }
+    if (p.empty())
+        return false;
+    char* end = nullptr;
+    const unsigned long val = std::strtoul(p.c_str(), &end, 10);
+    if (!end || *end != '\0' || val > 65535ul)
+        return false;
+    host = h;
+    port = static_cast<std::uint16_t>(val);
+    return true;
+}
 
 bool initSockets()
 {
@@ -124,8 +162,12 @@ Socket& Socket::operator=(Socket&& other) noexcept
         close();
         handle_ = other.handle_;
         path_ = std::move(other.path_);
+        localPort_ = other.localPort_;
+        isTcp_ = other.isTcp_;
         other.handle_ = kNoSocket;
         other.path_.clear();
+        other.localPort_ = 0;
+        other.isTcp_ = false;
     }
     return *this;
 }
@@ -138,6 +180,8 @@ void Socket::close()
     if (!path_.empty())
         removeFile(path_);
     path_.clear();
+    localPort_ = 0;
+    isTcp_ = false;
 }
 
 Socket Socket::listen(const std::string& path, std::string* error)
@@ -188,6 +232,95 @@ Socket Socket::connect(const std::string& path)
     return Socket(handleOf(s));
 }
 
+Socket Socket::listenTcp(const std::string& host, std::uint16_t port, std::string* error)
+{
+    auto fail = [&](const char* why) {
+        if (error)
+            *error = why;
+        return Socket();
+    };
+    if (!initSockets())
+        return fail("sockets unavailable");
+
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+    const std::string portStr = std::to_string(port);
+    const char* node = (host.empty() || host == "0.0.0.0") ? nullptr : host.c_str();
+    addrinfo* res = nullptr;
+    if (::getaddrinfo(node, portStr.c_str(), &hints, &res) != 0 || !res)
+        return fail("invalid TCP bind address");
+
+    Native s = kInvalidNative;
+    for (addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+        s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s == kInvalidNative)
+            continue;
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one);
+        if (::bind(s, rp->ai_addr, static_cast<AddressLength>(rp->ai_addrlen)) == 0)
+            break;
+        closeNative(s);
+        s = kInvalidNative;
+    }
+    ::freeaddrinfo(res);
+    if (s == kInvalidNative)
+        return fail("cannot bind TCP port");
+
+    if (::listen(s, 16) != 0 || !setNonBlocking(s)) {
+        closeNative(s);
+        return fail("cannot listen on TCP port");
+    }
+
+    sockaddr_in bound{};
+    AddressLength len = static_cast<AddressLength>(sizeof bound);
+    std::uint16_t actualPort = port;
+    if (::getsockname(s, reinterpret_cast<sockaddr*>(&bound), &len) == 0)
+        actualPort = ntohs(bound.sin_port);
+
+    Socket out(handleOf(s));
+    out.localPort_ = actualPort;
+    out.isTcp_ = true;
+    return out;
+}
+
+Socket Socket::connectTcp(const std::string& host, std::uint16_t port)
+{
+    if (host.empty() || port == 0 || !initSockets())
+        return {};
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    const std::string portStr = std::to_string(port);
+    addrinfo* res = nullptr;
+    if (::getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res) != 0 || !res)
+        return {};
+
+    Native s = kInvalidNative;
+    for (addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+        s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s == kInvalidNative)
+            continue;
+        if (::connect(s, rp->ai_addr, static_cast<AddressLength>(rp->ai_addrlen)) == 0)
+            break;
+        closeNative(s);
+        s = kInvalidNative;
+    }
+    ::freeaddrinfo(res);
+    if (s == kInvalidNative)
+        return {};
+
+    setTcpNoDelay(s);
+    if (!setNonBlocking(s)) {
+        closeNative(s);
+        return {};
+    }
+    Socket out(handleOf(s));
+    out.isTcp_ = true;
+    return out;
+}
+
 Socket Socket::accept()
 {
     if (!valid())
@@ -195,11 +328,15 @@ Socket Socket::accept()
     const Native s = ::accept(native(handle_), nullptr, nullptr);
     if (s == kInvalidNative)
         return {};
+    if (isTcp_)
+        setTcpNoDelay(s);
     if (!setNonBlocking(s)) {
         closeNative(s);
         return {};
     }
-    return Socket(handleOf(s));
+    Socket out(handleOf(s));
+    out.isTcp_ = isTcp_;
+    return out;
 }
 
 long Socket::read(std::span<std::uint8_t> buffer)

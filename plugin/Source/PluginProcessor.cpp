@@ -12,6 +12,8 @@
 #include "EmulatedMachine.h"
 #include "EmulatedSoundEngine.h"
 #include "G2BenchData.h"
+#include "g2/bridge/bridge_link.hpp"
+#include "g2/bridge/server.hpp"
 #include "g2emu/speedtest.hpp"
 #include "g2emu/transport.hpp"
 #endif
@@ -40,6 +42,9 @@ std::vector<std::uint8_t> G2EditorProcessor::encodeState() const
     state.setProperty("mixOut34", mixOut34_.load(), nullptr);
     state.setProperty("micInput", micInput_.load(), nullptr);
     state.setProperty("micLevel", static_cast<double>(micLevel_.load()), nullptr);
+    state.setProperty("modWheel", static_cast<double>(modWheel_.load()), nullptr);
+    state.setProperty("globalWheel1", static_cast<double>(globalWheel1_.load()), nullptr);
+    state.setProperty("globalWheel2", static_cast<double>(globalWheel2_.load()), nullptr);
     if (flashGz_.getSize() > 0)
         state.setProperty("emulatorFlash", flashGz_.toBase64Encoding(), nullptr);
     juce::MemoryOutputStream out;
@@ -82,6 +87,10 @@ int channelsOf(const juce::AudioChannelSet& set, bool input)
 
 G2EditorProcessor::G2EditorProcessor() : AudioProcessor(buses())
 {
+    auto& us = g2ui::userSettings();
+    modWheel_ = std::clamp(static_cast<float>(us.getDoubleValue("wheelMod", 0.5)), 0.0f, 1.0f);
+    globalWheel1_ = std::clamp(static_cast<float>(us.getDoubleValue("wheelGlobal1", 0.5)), 0.0f, 1.0f);
+    globalWheel2_ = std::clamp(static_cast<float>(us.getDoubleValue("wheelGlobal2", 0.5)), 0.0f, 1.0f);
     stateBytes_ = encodeState();
     document_.addChangeListener(this);
     automation_ = std::make_unique<AutomationBank>(*this, document_);
@@ -113,14 +122,95 @@ G2EditorProcessor::~G2EditorProcessor()
     document_.removeChangeListener(this);
     synth_.disconnect(); // the emulated G2's link, before the emulator goes
 #if G2FRESH_EMULATOR
+    emuBridge_.reset();
     stopExpansionTest_ = true;
     if (expansionTest_.joinable())
         expansionTest_.join();
 #endif
 }
 
+#if G2FRESH_EMULATOR
+struct G2EditorProcessor::EmuNetworkBridge final : private juce::Timer {
+    g2::bridge::BridgeServer server;
+
+    EmuNetworkBridge(std::unique_ptr<g2::proto::LocalLink> link, g2::bridge::BridgeServer::Options opts)
+        : server(std::move(link), std::move(opts)) {}
+
+    bool start()
+    {
+        if (!server.start())
+            return false;
+        startTimerHz(100);
+        return true;
+    }
+
+    ~EmuNetworkBridge() override { stopTimer(); }
+
+private:
+    void timerCallback() override { server.pump(0); }
+};
+
+void G2EditorProcessor::attachEmulatorLink(EmulatedSoundEngine& engine)
+{
+    synth_.disconnect();
+    emuBridge_.reset();
+    if (networkShare_) {
+        g2::bridge::BridgeServer::Options opts;
+        opts.socketPath.clear();
+        opts.tcpListen = true;
+        opts.tcpHost = "0.0.0.0";
+        opts.tcpPort = g2::bridge::kDefaultTcpPort;
+        opts.stay = true;
+        auto bridge = std::make_unique<EmuNetworkBridge>(g2emu::emulatedG2Link(engine.machine()), opts);
+        if (bridge->start()) {
+            bridge->server.setPanelWheels({true, modWheel_.load(), globalWheel1_.load(), globalWheel2_.load(), pitchStick_.load()});
+            bridge->server.setPanelAnalogHandler([this](g2::bridge::PanelAnalogControl ctrl, float val) {
+                using C = g2::bridge::PanelAnalogControl;
+                using U = g2ui::PanelAnalog;
+                const U u = ctrl == C::PitchStick   ? U::PitchStick
+                          : ctrl == C::ModWheel     ? U::ModWheel
+                          : ctrl == C::GlobalWheel1 ? U::GlobalWheel1
+                                                    : U::GlobalWheel2;
+                panelAnalog(u, val);
+            });
+            const auto port = bridge->server.tcpPort();
+            emuBridge_ = std::move(bridge);
+            g2::bridge::BridgeLink::Options linkOpts;
+            linkOpts.socketPath.clear();
+            linkOpts.tcpHost = "127.0.0.1";
+            linkOpts.tcpPort = port;
+            linkOpts.reconnectMs = 100;
+            synth_.connectEmulated(std::make_unique<g2::bridge::BridgeLink>(linkOpts));
+            return;
+        }
+    }
+    synth_.connectEmulated(g2emu::emulatedG2Link(engine.machine()));
+}
+
+void G2EditorProcessor::setNetworkShare(bool on)
+{
+    if (networkShare_ == on)
+        return;
+    networkShare_ = on;
+    if (emulated_ != nullptr) {
+        emulatedSentGeneration_ = -1;
+        attachEmulatorLink(static_cast<EmulatedSoundEngine&>(*emulated_));
+    }
+}
+
+std::uint16_t G2EditorProcessor::networkSharePort() const
+{
+    return emuBridge_ ? emuBridge_->server.tcpPort() : 0;
+}
+#endif
+
 void G2EditorProcessor::setEmulated(std::unique_ptr<SoundEngine> engine)
 {
+    if (engine == nullptr) {
+#if G2FRESH_EMULATOR
+        emuBridge_.reset();
+#endif
+    }
     {
         const juce::ScopedLock lock(getCallbackLock());
         std::swap(emulated_, engine);
@@ -492,8 +582,12 @@ juce::String G2EditorProcessor::startEmulator(const juce::File& firmware)
     engine->setMixOut34(mixOut34_);
     engine->setMic(micInput_, micLevel_);
     engine->machine().panelAnalog(g2emu::PanelAnalog::MasterLevel, masterLevel_); // the knob where it was left
+    engine->machine().panelAnalog(g2emu::PanelAnalog::ModWheel, modWheel_);
+    engine->machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel1, globalWheel1_);
+    engine->machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel2, globalWheel2_);
+    pitchStick_ = 0.5f;
     flashSeen_ = engine->flashChanges();
-    synth_.connectEmulated(g2emu::emulatedG2Link(engine->machine()));
+    attachEmulatorLink(*engine);
     emulatedSentGeneration_ = -1;
     emulatedLocal_ = false;
     emulatorWanted_ = true;
@@ -588,6 +682,21 @@ float G2EditorProcessor::masterLevel() const
         return hardwarePanel_.activeGainNormalized(link->state(), link->stateRevision());
     }
     return masterLevel_;
+}
+
+float G2EditorProcessor::modWheel() const
+{
+    return hardwarePanelActive() ? hwModWheel_.load() : modWheel_.load();
+}
+
+float G2EditorProcessor::globalWheel1() const
+{
+    return hardwarePanelActive() ? hwGlobalWheel1_.load() : globalWheel1_.load();
+}
+
+float G2EditorProcessor::globalWheel2() const
+{
+    return hardwarePanelActive() ? hwGlobalWheel2_.load() : globalWheel2_.load();
 }
 
 void G2EditorProcessor::emulatorMidi(std::span<const std::uint8_t> bytes)
@@ -787,7 +896,8 @@ void G2EditorProcessor::panelAnalog(g2ui::PanelAnalog control, float value)
             return;
         }
         if (control == U::PitchStick) {
-            const float centered = (std::clamp(value, 0.0f, 1.0f) - 0.5f) * 2.0f;
+            pitchStick_ = std::clamp(value, 0.0f, 1.0f);
+            const float centered = (pitchStick_.load() - 0.5f) * 2.0f;
             const int bend = std::clamp(static_cast<int>(std::lround(8192.0f + centered * 8191.0f)), 0, 16383);
             const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0xE0 | ch), static_cast<std::uint8_t>(bend & 0x7F),
                                          static_cast<std::uint8_t>((bend >> 7) & 0x7F)};
@@ -796,6 +906,7 @@ void G2EditorProcessor::panelAnalog(g2ui::PanelAnalog control, float value)
             return;
         }
         if (control == U::ModWheel) {
+            hwModWheel_ = std::clamp(value, 0.0f, 1.0f);
             const auto cc = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(value * 127.0f)), 0, 127));
             const std::uint8_t msg[3] = {static_cast<std::uint8_t>(0xB0 | ch), 1, cc};
             liveMidi_.processRaw(msg, 3);
@@ -803,6 +914,11 @@ void G2EditorProcessor::panelAnalog(g2ui::PanelAnalog control, float value)
             return;
         }
         if (control == U::GlobalWheel1 || control == U::GlobalWheel2) {
+            const float clamped = std::clamp(value, 0.0f, 1.0f);
+            if (control == U::GlobalWheel1)
+                hwGlobalWheel1_ = clamped;
+            else
+                hwGlobalWheel2_ = clamped;
             const auto param = static_cast<std::uint8_t>(control == U::GlobalWheel1 ? 4 : 7);
             const auto val = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(value * 127.0f)), 0, 127));
             constexpr auto loc = g2::Location::Settings;
@@ -818,6 +934,33 @@ void G2EditorProcessor::panelAnalog(g2ui::PanelAnalog control, float value)
         masterLevel_ = std::clamp(value, 0.0f, 1.0f);
         refreshState();
     }
+    bool panelCtrlChanged = false;
+    if (control == U::PitchStick) { // spring-driven: live sync only, never persisted
+        pitchStick_ = std::clamp(value, 0.0f, 1.0f);
+        panelCtrlChanged = true;
+    }
+    if (control == U::ModWheel) { // non-sprung stone wheel: persists where left in the emulator
+        modWheel_ = std::clamp(value, 0.0f, 1.0f);
+        g2ui::userSettings().setValue("wheelMod", static_cast<double>(modWheel_.load()));
+        panelCtrlChanged = true;
+        refreshState();
+    }
+    if (control == U::GlobalWheel1) {
+        globalWheel1_ = std::clamp(value, 0.0f, 1.0f);
+        g2ui::userSettings().setValue("wheelGlobal1", static_cast<double>(globalWheel1_.load()));
+        panelCtrlChanged = true;
+        refreshState();
+    }
+    if (control == U::GlobalWheel2) {
+        globalWheel2_ = std::clamp(value, 0.0f, 1.0f);
+        g2ui::userSettings().setValue("wheelGlobal2", static_cast<double>(globalWheel2_.load()));
+        panelCtrlChanged = true;
+        refreshState();
+    }
+#if G2FRESH_EMULATOR
+    if (panelCtrlChanged && emuBridge_)
+        emuBridge_->server.setPanelWheels({true, modWheel_.load(), globalWheel1_.load(), globalWheel2_.load(), pitchStick_.load()});
+#endif
     if (control == U::MicLevel) { // not the OS's: the microphone preamp's gain (kept with the project too)
         micLevel_ = std::clamp(value, 0.0f, 1.0f);
 #if G2FRESH_EMULATOR
@@ -898,6 +1041,10 @@ void G2EditorProcessor::changeListenerCallback(juce::ChangeBroadcaster* source)
             releaseHardwareKeys();
             hardwarePanel_.reset();
             liveMidi_.clear();
+            hwModWheel_ = 0.5f;
+            hwGlobalWheel1_ = 0.5f;
+            hwGlobalWheel2_ = 0.5f;
+            pitchStick_ = 0.5f;
             lastSynthKind_ = synth_.kind();
         }
         if (emulated_ != nullptr && synth_.kind() != Kind::Emulated) { // the editor left the emulated G2
@@ -1108,9 +1255,19 @@ void G2EditorProcessor::loadState(std::vector<std::uint8_t> bytes)
         setMixOut34(static_cast<bool>(state.getProperty("mixOut34", false)));
         micLevel_ = static_cast<float>(state.getProperty("micLevel", 0.5f));
         micInput_ = static_cast<bool>(state.getProperty("micInput", false));
+        modWheel_ = std::clamp(static_cast<float>(state.getProperty("modWheel", static_cast<double>(modWheel_.load()))), 0.0f, 1.0f);
+        globalWheel1_ = std::clamp(static_cast<float>(state.getProperty("globalWheel1", static_cast<double>(globalWheel1_.load()))), 0.0f, 1.0f);
+        globalWheel2_ = std::clamp(static_cast<float>(state.getProperty("globalWheel2", static_cast<double>(globalWheel2_.load()))), 0.0f, 1.0f);
 #if G2FRESH_EMULATOR
-        if (emulated_ != nullptr)
-            static_cast<EmulatedSoundEngine&>(*emulated_).setMic(micInput_, micLevel_);
+        if (emulated_ != nullptr) {
+            auto& eng = static_cast<EmulatedSoundEngine&>(*emulated_);
+            eng.setMic(micInput_, micLevel_);
+            eng.machine().panelAnalog(g2emu::PanelAnalog::ModWheel, modWheel_);
+            eng.machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel1, globalWheel1_);
+            eng.machine().panelAnalog(g2emu::PanelAnalog::GlobalWheel2, globalWheel2_);
+            if (emuBridge_)
+                emuBridge_->server.setPanelWheels({true, modWheel_.load(), globalWheel1_.load(), globalWheel2_.load(), pitchStick_.load()});
+        }
 #endif
         flashGz_.reset();
         flashGz_.fromBase64Encoding(state["emulatorFlash"].toString());

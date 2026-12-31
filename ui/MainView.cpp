@@ -989,6 +989,15 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         m.addItem(item(kMixOut34, "Mix Out 3/4 into Out 1/2", {}, true,
                        emulator_->mixOut34()));
         break;
+    case kEmulatorNetworkShare: {
+        const bool on = emulator_->networkShare();
+        const auto port = emulator_->networkSharePort();
+        const juce::String label = (on && port != 0)
+            ? ("Share on Network (TCP :" + juce::String(port) + ")")
+            : "Share on Network (TCP :17620)";
+        m.addItem(item(kEmulatorNetworkShare, label, {}, true, on));
+        break;
+    }
     // Settings
     case kAudioSettings:
         if (onAudioSettings)
@@ -1164,6 +1173,20 @@ void MainView::menuItemSelected(int id, int)
         emulator_->setMixOut34(!emulator_->mixOut34());
         setStatus(emulator_->mixOut34() ? juce::String("Out 3/4 are mixed into Out 1/2 unless the host takes the Out 3/4 output")
                                         : juce::String("Out 1/2 only, as the G2's headphones: route the Out 3/4 output to hear Out 3/4"));
+        return;
+    }
+    if (id == kEmulatorNetworkShare && emulator_ != nullptr) {
+        const bool next = !emulator_->networkShare();
+        emulator_->setNetworkShare(next);
+        if (next && emulator_->networkSharePort() != 0) {
+            setStatus("Emulated G2 shared on TCP :" + juce::String(emulator_->networkSharePort())
+                      + " — connect G2Tablet to this Mac's IP:" + juce::String(emulator_->networkSharePort()));
+        } else if (next) {
+            setStatus("Emulated G2 network share enabled (TCP :17620 when Emulated G2 starts)");
+        } else {
+            setStatus("Emulated G2 network share stopped");
+        }
+        menuItemsChanged();
         return;
     }
     if (id == kHostClock && emulator_ != nullptr) {

@@ -58,7 +58,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
                               kSendControllerSnapshot, kDumpOne, kSeparator, kEmulatedMenu});
     CHECK(items("Emulated G2")
           == std::vector<int>{kEmulatorFirmware, kSeparator, kEmulatorBufferBase, kEmulatorExpansion, kSeparator,
-                              kHostClock, kMixOut34});
+                              kHostClock, kMixOut34, kSeparator, kEmulatorNetworkShare});
 
     // Settings consolidates Audio/MIDI, knob control mode, editor controls, preview module toggle, and USB diagnostics
     CHECK(items("Settings")
@@ -77,7 +77,7 @@ TEST_CASE("Each menu holds its own commands, and every command is in exactly one
                             kShakeCables, kCableStyleBase, kCableOpacityBase, kRemoveBendPoints, kClassicLook,
                             kAnimateCables, kKnobModeVertical, kWheelEditsKnobs, kDoubleClickMorph, kMorphGroupColours,
                             kShowLoadEstimate, kAudioSettings, kMidiOutOff, kSynthG2, kSynthEmulated, kEmulatorFirmware,
-                            kHostClock, kMixOut34, kEmulatorBufferBase, kEmulatorExpansion, kSynthDisconnect,
+                            kHostClock, kMixOut34, kEmulatorBufferBase, kEmulatorExpansion, kEmulatorNetworkShare, kSynthDisconnect,
                             kSynthSettings, kSendPerformance, kSendPatchBase, kGetPatchBase, kGetPerformance, kSynthMemory,
                             kUnbind, kPerfModeToggle, kSendControllerSnapshot, kDumpOne, kShowUsbLog, kFullUsbLog,
                             kModuleHelp, kQuickReference, kShowG2xModules, kDelete, kPasteParams};

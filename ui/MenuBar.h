@@ -62,7 +62,8 @@ inline std::vector<int> items(const std::string& menu)
     if (menu == "Emulated G2")
         return {kEmulatorFirmware, kSeparator,
                 kEmulatorBufferBase, kEmulatorExpansion, kSeparator,
-                kHostClock, kMixOut34};
+                kHostClock, kMixOut34, kSeparator,
+                kEmulatorNetworkShare};
     if (menu == "Settings")
         return {kAudioSettings, kMidiOutOff, kSeparator,
                 kKnobModeVertical, kWheelEditsKnobs, kDoubleClickMorph, kSeparator,

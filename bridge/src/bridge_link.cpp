@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace g2::bridge {
@@ -56,12 +57,15 @@ void BridgeLink::tick()
 void BridgeLink::tryAttach()
 {
     nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.reconnectMs);
-    socket_ = Socket::connect(options_.socketPath);
+    if (!options_.tcpHost.empty() && options_.tcpPort != 0)
+        socket_ = Socket::connectTcp(options_.tcpHost, options_.tcpPort);
+    else
+        socket_ = Socket::connect(options_.socketPath);
     if (!socket_.valid()) {
-        if (!spawned_ && !options_.bridgeExecutable.empty()) {
+        if (options_.tcpHost.empty() && !spawned_ && !options_.bridgeExecutable.empty()) {
             spawned_ = spawnBridge(options_.bridgeExecutable, options_.bridgeArguments);
             // Give it a moment before the next attempt.
-            nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::min(options_.reconnectMs, 200));
+            nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds((std::min)(options_.reconnectMs, 200));
         }
         return;
     }
@@ -85,6 +89,7 @@ void BridgeLink::detach()
     clientId_ = 0;
     in_ = MessageBuffer{};
     out_.clear();
+    panelWheels_ = {};
     ++stateRevision_;
     nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.reconnectMs);
     if (was && reported_ != Status::NoDevice) {
@@ -159,6 +164,24 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
     case MessageType::Event:
         event(r);
         return;
+    case MessageType::PanelAnalog: {
+        const bool valid = r.u8() != 0;
+        const auto modRaw = r.u16();
+        const auto gw1Raw = r.u16();
+        const auto gw2Raw = r.u16();
+        if (!r.failed()) {
+            panelWheels_.valid = valid;
+            panelWheels_.modWheel = std::clamp(static_cast<float>(modRaw) / 65535.0f, 0.0f, 1.0f);
+            panelWheels_.globalWheel1 = std::clamp(static_cast<float>(gw1Raw) / 65535.0f, 0.0f, 1.0f);
+            panelWheels_.globalWheel2 = std::clamp(static_cast<float>(gw2Raw) / 65535.0f, 0.0f, 1.0f);
+            const auto pitchRaw = r.u16();
+            panelWheels_.pitchStick = !r.failed()
+                ? std::clamp(static_cast<float>(pitchRaw) / 65535.0f, 0.0f, 1.0f)
+                : 0.5f;
+            ++stateRevision_;
+        }
+        return;
+    }
     default:
         return; // unknown: ignored
     }
@@ -364,6 +387,13 @@ void BridgeLink::edit(int slot, std::vector<Molecule> molecules)
         return;
     }
     op(std::move(opWriter(Op::Edit).u8(slotByte(slot)).bytes(bytes)));
+}
+
+void BridgeLink::setPanelAnalog(PanelAnalogControl control, float value)
+{
+    const auto raw = static_cast<std::uint16_t>(
+        std::clamp(static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 65535.0f)), 0, 65535));
+    op(std::move(opWriter(Op::SetPanelAnalog).u8(static_cast<u8>(control)).u16(raw)));
 }
 
 } // namespace g2::bridge

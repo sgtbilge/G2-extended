@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +30,10 @@ class BridgeServer : private proto::Client::Listener, private proto::Client::Obs
 public:
     struct Options {
         std::string socketPath = defaultSocketPath();
+        // Optional TCP listener for remote/tablet companions (iPadOS / Android).
+        bool tcpListen = false;
+        std::string tcpHost = "0.0.0.0";
+        std::uint16_t tcpPort = kDefaultTcpPort;
         // Exit this long after the last editor left (or after starting, if
         // none came); never when `stay`.
         int idleExitMs = 5000;
@@ -51,7 +56,14 @@ public:
     bool shouldExit() const;
 
     std::size_t clientCount() const { return clients_.size(); }
+    std::uint16_t tcpPort() const { return tcpListener_.localPort(); }
     proto::LocalLink& link() { return *link_; }
+
+    // Optional live panel wheel state & remote analog control hook (used when
+    // hosting an emulated G2 so remote tablet clients read & drive its persisted wheels).
+    using PanelAnalogHandler = std::function<void(PanelAnalogControl control, float value)>;
+    void setPanelWheels(const PanelWheels& wheels);
+    void setPanelAnalogHandler(PanelAnalogHandler handler) { panelAnalogHandler_ = std::move(handler); }
 
 private:
     struct Editor {
@@ -76,6 +88,7 @@ private:
     void sendSnapshot(Editor& c);
     void broadcastSnapshot();
     std::vector<std::uint8_t> statusMessage() const;
+    std::vector<std::uint8_t> panelAnalogMessage() const;
     std::vector<std::uint8_t> eventMessage(EventKind kind, int slot, u8 value = 0,
                                            const proto::Molecule* molecule = nullptr) const;
     // Events for an edit an editor made, to the other editors.
@@ -106,12 +119,15 @@ private:
     std::unique_ptr<proto::LocalLink> link_;
     Options options_;
     Socket listener_;
+    Socket tcpListener_;
     std::vector<std::unique_ptr<Editor>> clients_;
     std::uint32_t nextId_ = 1;
     std::uint32_t origin_ = 0; // the editor whose call is executing
     // The editors whose stores await the synth's answer, in order: the answer goes to that editor.
     std::deque<std::uint32_t> storeOrigins_;
     std::chrono::steady_clock::time_point idleSince_;
+    PanelWheels panelWheels_;
+    PanelAnalogHandler panelAnalogHandler_;
 };
 
 } // namespace g2::bridge

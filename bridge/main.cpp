@@ -31,7 +31,8 @@ extern "C" void onSignal(int) { stopRequested = true; }
 
 void usage()
 {
-    std::fprintf(stderr, "usage: g2bridge [--emulator] [--stay] [--socket PATH] [--idle-exit MS] [--log PATH | --no-log] "
+    std::fprintf(stderr, "usage: g2bridge [--emulator] [--stay] [--socket PATH | --no-unix] "
+                         "[--listen [HOST:]PORT] [--idle-exit MS] [--log PATH | --no-log] "
                          "[--log-full] [--verbose]\n");
 }
 
@@ -53,7 +54,20 @@ int main(int argc, char** argv)
             verbose = true;
         else if (a == "--socket" && i + 1 < argc)
             options.socketPath = argv[++i];
-        else if (a == "--idle-exit" && i + 1 < argc)
+        else if (a == "--no-unix")
+            options.socketPath.clear();
+        else if (a == "--listen") {
+            options.tcpListen = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                if (!bridge::parseTcpEndpoint(argv[++i], options.tcpHost, options.tcpPort)) {
+                    std::fprintf(stderr, "g2bridge: invalid --listen address '%s'\n", argv[i]);
+                    return 2;
+                }
+            } else {
+                options.tcpHost = "0.0.0.0";
+                options.tcpPort = bridge::kDefaultTcpPort;
+            }
+        } else if (a == "--idle-exit" && i + 1 < argc)
             options.idleExitMs = std::atoi(argv[++i]);
         else if (a == "--log" && i + 1 < argc)
             logPath = argv[++i];
@@ -104,8 +118,14 @@ int main(int argc, char** argv)
     }
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
-    if (verbose)
-        std::fprintf(stderr, "g2bridge: listening on %s%s\n", options.socketPath.c_str(), emulator ? " (virtual G2)" : "");
+    if (verbose) {
+        if (!options.socketPath.empty())
+            std::fprintf(stderr, "g2bridge: listening on %s%s\n", options.socketPath.c_str(), emulator ? " (virtual G2)" : "");
+        if (options.tcpListen)
+            std::fprintf(stderr, "g2bridge: listening on tcp://%s:%u%s\n",
+                         options.tcpHost.c_str(), static_cast<unsigned>(server.tcpPort()),
+                         emulator ? " (virtual G2)" : "");
+    }
 
     auto lastStatus = server.link().status();
     std::string lastError;

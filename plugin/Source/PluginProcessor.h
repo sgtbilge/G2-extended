@@ -68,6 +68,10 @@ public:
 
     // EmulatorHost: the emulated G2 (when built with G2_BUILD_EMU) and the USB hardware front panel / Live keyboard.
     float masterLevel() const override;
+    float modWheel() const override;
+    float globalWheel1() const override;
+    float globalWheel2() const override;
+    float pitchStick() const override { return pitchStick_.load(); }
     void emulatorMidi(std::span<const std::uint8_t> bytes) override;
     g2ui::PanelSnapshot panel() const override;
     void panelButton(g2ui::PanelButton button, bool down) override;
@@ -95,6 +99,9 @@ public:
     void setMicInput(bool on) override;
     void setMixOut34(bool on) override;
     void setHostClock(bool on) override;
+    bool networkShare() const override { return networkShare_; }
+    void setNetworkShare(bool on) override;
+    std::uint16_t networkSharePort() const override;
 #endif
 
 private:
@@ -137,6 +144,12 @@ private:
     // The emulated G2 (EmulatedSoundEngine) while the editor is connected to
     // it: the only sound G2fresh makes. Before synth_, whose link uses it.
     std::unique_ptr<SoundEngine> emulated_;
+#if G2FRESH_EMULATOR
+    struct EmuNetworkBridge;
+    void attachEmulatorLink(class EmulatedSoundEngine& engine);
+    std::unique_ptr<EmuNetworkBridge> emuBridge_;
+    bool networkShare_ = false;
+#endif
     int emulatedSentGeneration_ = -1; // the document (PatchDocument::generation) last sent to the emulated G2, -1: none
     bool emulatedLocal_ = false; // its system settings applied once it was up (applySynthSettings)
     bool emulatedFresh_ = false; // it started from an erased memory and has not got a factory G2's settings yet
@@ -160,6 +173,13 @@ private:
     // The microphone (in the state): whether In 1 is the XLR input instead of the IN 1 jack, and the Mic Level knob
     std::atomic<bool> micInput_{false};
     std::atomic<float> micLevel_{0.5f};
+    std::atomic<float> modWheel_{0.5f};       // emulated G2 stone Mod Wheel (0..1, center default, persisted)
+    std::atomic<float> globalWheel1_{0.5f};   // emulated G2 stone Global Wheel 1 (0..1, center default, persisted)
+    std::atomic<float> globalWheel2_{0.5f};   // emulated G2 stone Global Wheel 2 (0..1, center default, persisted)
+    std::atomic<float> hwModWheel_{0.5f};     // runtime wheel state when controlling physical hardware (not persisted)
+    std::atomic<float> hwGlobalWheel1_{0.5f};
+    std::atomic<float> hwGlobalWheel2_{0.5f};
+    std::atomic<float> pitchStick_{0.5f};     // live spring-driven Pitch Stick (0..1, 0.5 = center, never persisted)
     juce::AudioBuffer<float> inputs_; // the block's In 1-4, taken before the outputs are written (sized in prepareToPlay)
     struct Vst3 final : juce::VST3ClientExtensions {
         bool getPluginHasMainInput() const override { return false; }

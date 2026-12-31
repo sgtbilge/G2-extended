@@ -25,6 +25,7 @@ endif()
 add_subdirectory(core)
 add_subdirectory(clavia)
 add_subdirectory(proto)
+add_subdirectory(flash)
 if(G2_WITH_USB)
   add_subdirectory(usb)
 endif()
@@ -63,7 +64,6 @@ if(G2_BUILD_PLUGIN)
     ${PROJECT_SOURCE_DIR}/ui/CableLayout.cpp
     ${PROJECT_SOURCE_DIR}/ui/SynthSync.cpp
     ${PROJECT_SOURCE_DIR}/ui/LiveLeds.cpp
-    ${PROJECT_SOURCE_DIR}/ui/BankBrowser.cpp
     ${PROJECT_SOURCE_DIR}/ui/PatchLibrary.cpp
     ${PROJECT_SOURCE_DIR}/ui/PatchDocument.cpp
     ${PROJECT_SOURCE_DIR}/ui/AreaView.cpp

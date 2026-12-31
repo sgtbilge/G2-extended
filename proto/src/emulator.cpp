@@ -1,5 +1,7 @@
 #include "g2/proto/emulator.hpp"
 
+#include "g2/proto/link.hpp"
+
 #include "g2/proto/bubble.hpp"
 #include "g2/proto/sections.hpp"
 
@@ -570,6 +572,16 @@ void EmulatorTransport::poll()
         if (!d.bulk.empty())
             sink_->bulkIn(d.bulk);
     }
+}
+
+std::unique_ptr<LocalLink> LocalLink::virtualG2()
+{
+    auto emulator = std::make_shared<Emulator>();
+    auto transport = std::make_unique<EmulatorTransport>(*emulator);
+    transport->plugIn();
+    auto link = std::make_unique<LocalLink>(std::move(transport));
+    link->emulator_ = std::move(emulator);
+    return link;
 }
 
 } // namespace g2::proto

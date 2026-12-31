@@ -27,7 +27,11 @@ class BridgeLink final : public proto::SynthLink {
 public:
     struct Options {
         std::string socketPath = defaultSocketPath();
-        // When set, a missing bridge is started from this executable.
+        // When both tcpHost and tcpPort are set, connect over TCP instead of
+        // the local Unix domain socket (used by tablet / remote editors).
+        std::string tcpHost;
+        std::uint16_t tcpPort = 0;
+        // When set, a missing local bridge is started from this executable.
         std::string bridgeExecutable;
         std::vector<std::string> bridgeArguments;
         int reconnectMs = 1000;
@@ -76,6 +80,10 @@ public:
     void setSynthSettings(const proto::SynthSettings& settings) override;
     void edit(int slot, std::vector<proto::Molecule> molecules) override;
 
+    // Live stone wheel state reported by a bridge hosting an emulated G2 (if any).
+    const PanelWheels& panelWheels() const { return panelWheels_; }
+    void setPanelAnalog(PanelAnalogControl control, float value);
+
 private:
     void tryAttach();
     void detach();
@@ -99,6 +107,7 @@ private:
     std::string statusLine_;
     proto::SynthState state_;
     std::uint64_t stateRevision_ = 0;
+    PanelWheels panelWheels_;
 };
 
 // Starts the bridge executable detached from this process (it outlives it).

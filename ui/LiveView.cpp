@@ -590,6 +590,28 @@ public:
         setTooltip(tip);
     }
 
+    void syncPanelControllers(float pitchStick01, float mod, float gw1, float gw2)
+    {
+        bool changed = false;
+        const float p01 = std::clamp(pitchStick01, 0.0f, 1.0f);
+        if (std::abs(p01 - lastHostPitch_) > 1e-4f) {
+            lastHostPitch_ = p01;
+            if (dragging_ != -1) {
+                pitch_ = p01 * 2.0f - 1.0f;
+                changed = true;
+            }
+        }
+        const float vals[3] = {std::clamp(mod, 0.0f, 1.0f), std::clamp(gw1, 0.0f, 1.0f), std::clamp(gw2, 0.0f, 1.0f)};
+        for (int i = 0; i < 3; ++i) {
+            if (dragging_ != i && std::abs(wheels_[static_cast<std::size_t>(i)] - vals[i]) > 1e-4f) {
+                wheels_[static_cast<std::size_t>(i)] = vals[i];
+                changed = true;
+            }
+        }
+        if (changed)
+            repaint();
+    }
+
     void syncExternalMidi(const LiveMidiSnapshot& s)
     {
         bool changed = false;
@@ -650,24 +672,72 @@ private:
     {
         g.setColour(kBezel);
         g.fillRoundedRectangle(slot.expanded(2.5f), 4.0f);
-        g.setGradientFill(juce::ColourGradient(kStone.brighter(0.2f), slot.getTopLeft(), kStone.darker(0.35f),
-                                               standing ? slot.getTopRight() : slot.getBottomLeft(), false));
-        g.fillRoundedRectangle(slot, (std::min)(slot.getWidth(), slot.getHeight()) * 0.5f);
-        const auto mark = standing ? juce::Point<float>(slot.getCentreX(), slot.getBottom() - value * slot.getHeight())
-                                   : juce::Point<float>(slot.getX() + value * slot.getWidth(), slot.getCentreY());
-        g.setColour(juce::Colours::black.withAlpha(0.38f));
+
+        // Molded stone / cement cylindrical roller with curved end-to-end shading & rolling mineral grain
+        const float rad = (std::min)(slot.getWidth(), slot.getHeight()) * 0.5f;
+        juce::Path clip;
+        clip.addRoundedRectangle(slot, rad);
+        {
+            juce::Graphics::ScopedSaveState ss(g);
+            g.reduceClipRegion(clip);
+
+            juce::ColourGradient cyl(kStone.darker(0.32f),
+                                     standing ? slot.getTopLeft() : slot.getTopLeft(),
+                                     kStone.darker(0.35f),
+                                     standing ? slot.getBottomLeft() : slot.getTopRight(),
+                                     false);
+            cyl.addColour(0.22, kStone.brighter(0.08f));
+            cyl.addColour(0.50, kStone.brighter(0.22f));
+            cyl.addColour(0.78, kStone.brighter(0.04f));
+            g.setGradientFill(cyl);
+            g.fillRect(slot);
+
+            // Subtle deterministic mineral speckles that roll slightly with wheel rotation
+            for (int s = 0; s < 28; ++s) {
+                const float sf = static_cast<float>(s);
+                const float u = std::fabs(std::fmod(std::sin(sf * 12.9898f) * 43758.5453f, 1.0f));
+                const float v = std::fabs(std::fmod(std::sin(sf * 78.233f + 1.7f) * 24634.6345f, 1.0f));
+                const float travel = standing ? std::fmod(v + (1.0f - value) * 0.45f, 1.0f)
+                                              : std::fmod(u + value * 0.45f, 1.0f);
+                const float sx = standing ? (slot.getX() + u * slot.getWidth())
+                                          : (slot.getX() + travel * slot.getWidth());
+                const float sy = standing ? (slot.getY() + travel * slot.getHeight())
+                                          : (slot.getY() + v * slot.getHeight());
+                g.setColour(s % 3 == 0 ? juce::Colours::white.withAlpha(0.18f) : juce::Colours::black.withAlpha(0.20f));
+                g.fillEllipse(sx, sy, 1.5f, 1.5f);
+            }
+            g.setColour(juce::Colours::white.withAlpha(0.16f));
+            g.drawRoundedRectangle(slot.reduced(0.5f), rad, 0.9f);
+        }
+
+        // Embedded green LED travels WITH the wheel's rotation position (inset cleanly from slot ends)
+        const float margin = (std::min)(slot.getWidth(), slot.getHeight()) * 0.62f;
+        const juce::Point<float> ledPos = standing
+            ? juce::Point<float>(slot.getCentreX(), slot.getBottom() - margin - value * (std::max)(1.0f, slot.getHeight() - 2.0f * margin))
+            : juce::Point<float>(slot.getX() + margin + value * (std::max)(1.0f, slot.getWidth() - 2.0f * margin), slot.getCentreY());
+
+        // Subtle thumb groove passing through the embedded LED
+        g.setColour(juce::Colours::black.withAlpha(0.26f));
         if (standing)
-            g.drawLine(slot.getX() + 2.0f, mark.y, slot.getRight() - 2.0f, mark.y, 2.0f);
+            g.drawLine(slot.getX() + 2.0f, ledPos.y, slot.getRight() - 2.0f, ledPos.y, 1.5f);
         else
-            g.drawLine(mark.x, slot.getY() + 2.0f, mark.x, slot.getBottom() - 2.0f, 2.0f);
+            g.drawLine(ledPos.x, slot.getY() + 2.0f, ledPos.x, slot.getBottom() - 2.0f, 1.5f);
+
         const float lv = std::clamp(led, 0.0f, 1.0f);
         const float d = (std::min)(slot.getWidth(), slot.getHeight()) * 0.42f;
+        // Dark socket ring embedded in the stone
+        g.setColour(juce::Colours::black.withAlpha(0.65f));
+        g.fillEllipse(juce::Rectangle<float>(d * 1.24f, d * 1.24f).withCentre(ledPos));
         if (lv > 0.05f) {
             g.setColour(kGreen.withAlpha(0.32f * lv));
-            g.fillEllipse(juce::Rectangle<float>(d * 2.4f, d * 2.4f).withCentre(slot.getCentre()));
+            g.fillEllipse(juce::Rectangle<float>(d * 2.4f, d * 2.4f).withCentre(ledPos));
         }
-        g.setColour(kLedOff.interpolatedWith(kGreen, lv));
-        g.fillEllipse(juce::Rectangle<float>(d, d).withCentre(slot.getCentre()));
+        g.setColour(juce::Colour(0xff285c24).interpolatedWith(kGreen, lv));
+        g.fillEllipse(juce::Rectangle<float>(d, d).withCentre(ledPos));
+        if (lv > 0.15f) {
+            g.setColour(juce::Colours::white.withAlpha(0.6f * lv));
+            g.fillEllipse(juce::Rectangle<float>(d * 0.34f, d * 0.34f).withCentre(ledPos.translated(-d * 0.14f, -d * 0.14f)));
+        }
     }
 
     void setPitch(float v)
@@ -694,7 +764,8 @@ private:
 
     LiveView& owner_;
     float pitch_ = 0.0f;
-    std::array<float, 3> wheels_{};
+    float lastHostPitch_ = 0.5f;
+    std::array<float, 3> wheels_{0.5f, 0.5f, 0.5f}; // default center position, non-sprung
     int dragging_ = -2;
     std::uint64_t lastPitchGen_ = 0;
     std::uint64_t lastModGen_ = 0;
@@ -1147,6 +1218,8 @@ void LiveView::timerCallback()
         panel_->micLevel = host_->micLevel();
         panel_->repaint();
     }
+    if (host_ != nullptr)
+        controllers_->syncPanelControllers(host_->pitchStick(), host_->modWheel(), host_->globalWheel1(), host_->globalWheel2());
     const bool panelChanged = s.live != snapshot_.live || s.generation != snapshot_.generation;
     snapshot_ = s;
     if (panelChanged) {

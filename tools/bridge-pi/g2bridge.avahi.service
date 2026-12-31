@@ -1,0 +1,11 @@
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">Nord Modular G2 Bridge (%h)</name>
+  <service>
+    <type>_g2bridge._tcp</type>
+    <port>17620</port>
+    <txt-record>proto=2</txt-record>
+    <txt-record>device=NordModularG2</txt-record>
+  </service>
+</service-group>

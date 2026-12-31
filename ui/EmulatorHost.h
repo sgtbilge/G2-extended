@@ -44,11 +44,22 @@ public:
     // Whether Out 3/4 are mixed into Out 1/2 when the host does not take the Out 3/4 output (off: as the G2, whose
     // headphones carry Out 1/2 only).
     virtual bool mixOut34() const { return false; }
+    // Shares the running Emulated G2 over TCP (g2bridge protocol, default port 17620)
+    // so remote tablet companions (G2Tablet on iPad/Android) can use it as live hardware.
+    virtual bool networkShare() const { return false; }
+    virtual void setNetworkShare(bool on) { juce::ignoreUnused(on); }
+    virtual std::uint16_t networkSharePort() const { return 0; }
     // The panel's Master Level knob, 0 .. 1 (kept by the host with the project).
     virtual float masterLevel() const { return 1.0f; }
     virtual void setMixOut34(bool on) { juce::ignoreUnused(on); }
     // The panel's Mic Level knob, 0 .. 1 (kept with the project): the gain of the XLR microphone input's preamp.
     virtual float micLevel() const { return 0.5f; }
+    // The three stone modulation wheels (0 .. 1, defaulting to center 0.5 and persisted across sessions)
+    // and spring-driven Pitch Stick (0 .. 1, 0.5 = center, never persisted).
+    virtual float modWheel() const { return 0.5f; }
+    virtual float globalWheel1() const { return 0.5f; }
+    virtual float globalWheel2() const { return 0.5f; }
+    virtual float pitchStick() const { return 0.5f; }
     // Whether the audio input In 1 is the XLR microphone input, through its preamp, instead of the IN 1 jack (off:
     // the jack, which on a G2 disconnects the microphone; the Mic Level knob then does nothing, as on a G2).
     virtual bool micInput() const { return false; }
