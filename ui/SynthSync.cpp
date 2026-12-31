@@ -793,6 +793,12 @@ void SynthSync::flashResult(const g2::proto::FlashResult& r)
         onFlashProblem(text);
 }
 
+void SynthSync::opFailed(const std::string& reason)
+{
+    if (!reason.empty() && onFlashProblem)
+        onFlashProblem(juce::String(reason));
+}
+
 void SynthSync::performanceChanged()
 {
     // The synth focused another slot (09 from its panel): the original opens

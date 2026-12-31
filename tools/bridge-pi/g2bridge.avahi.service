@@ -5,7 +5,8 @@
   <service>
     <type>_g2bridge._tcp</type>
     <port>17620</port>
-    <txt-record>proto=2</txt-record>
+    <txt-record>proto=3</txt-record>
     <txt-record>device=NordModularG2</txt-record>
+    <txt-record>pin=required</txt-record>
   </service>
 </service-group>

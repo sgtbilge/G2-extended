@@ -16,6 +16,7 @@
 #include "g2/bridge/wire.hpp"
 #include "g2/proto/link.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -32,16 +33,29 @@ public:
         std::string socketPath = defaultSocketPath();
         // Optional TCP listener for remote/tablet companions (iPadOS / Android).
         bool tcpListen = false;
-        std::string tcpHost = "0.0.0.0";
+        std::string tcpHost = "127.0.0.1"; // loopback default; pass "0.0.0.0" explicitly to share on LAN
         std::uint16_t tcpPort = kDefaultTcpPort;
+        // TCP security: remote TCP clients must present authToken (or adminToken)
+        // in Hello, and destructive flash/settings operations are refused over TCP
+        // unless allowTcpDestructiveOps is true (or the client used adminToken).
+        // If tcpListen && requireTcpAuth && authToken is empty, start() generates a 6-digit PIN.
+        bool requireTcpAuth = true;
+        std::string authToken;
+        std::string adminToken;
+        bool allowTcpDestructiveOps = false;
         // Exit this long after the last editor left (or after starting, if
         // none came); never when `stay`.
         int idleExitMs = 5000;
         bool stay = false;
         // Editors whose unsent data grows past this are dropped, and
-        // connections that do not say Hello in time.
-        std::size_t maxBacklog = 128u << 20;
+        // connections that do not say Hello or answer Ping in time.
+        std::size_t maxBacklog = 4u << 20;
+        std::size_t maxClients = 16;
         int helloTimeoutMs = 5000;
+        int pingIntervalMs = 5000;
+        int clientTimeoutMs = 15000;
+        // Optional injected clock for deterministic tests; defaults to SteadyClock.
+        proto::Clock* clock = nullptr;
     };
 
     BridgeServer(std::unique_ptr<proto::LocalLink> link, Options options);
@@ -57,6 +71,7 @@ public:
 
     std::size_t clientCount() const { return clients_.size(); }
     std::uint16_t tcpPort() const { return tcpListener_.localPort(); }
+    const std::string& authToken() const { return options_.authToken; }
     proto::LocalLink& link() { return *link_; }
 
     // Optional live panel wheel state & remote analog control hook (used when
@@ -69,20 +84,34 @@ private:
     struct Editor {
         std::uint32_t id = 0;
         Socket socket;
-        MessageBuffer in;
+        bool isTcp = false;
+        bool isAdmin = false;
+        MessageBuffer in{kMaxPreHelloMessage};
         std::vector<std::uint8_t> out;
         std::size_t outPos = 0;
         bool hello = false;
         bool dead = false;
-        std::chrono::steady_clock::time_point since; // connected
+        std::uint64_t sinceMs = 0;
+        std::uint64_t lastRecvMs = 0;
+        std::uint64_t lastPingMs = 0;
+        std::array<bool, 128> heldNotes{};
+        bool pitchStickMoved = false;
     };
 
+    struct FlashOrigin {
+        std::uint32_t clientId = 0;
+        Op op = Op::StoreToFlash;
+    };
+
+    std::uint64_t nowMs() const { return clock_->nowMs(); }
     void acceptAll();
     void readAll();
     void flushAll();
+    void cleanupClient(Editor& c);
     void handle(Editor& c, const MessageBuffer::Message& m);
     void execute(Editor& c, Reader& r);
     void send(Editor& c, std::vector<std::uint8_t> message);
+    void sendOpFailed(Editor& c, Op op, const std::string& reason);
     // To every editor that said hello, but `except` (an id, 0: none).
     void broadcast(const std::vector<std::uint8_t>& message, std::uint32_t except = 0);
     void sendSnapshot(Editor& c);
@@ -109,6 +138,7 @@ private:
     void ledsChanged(int slot) override;
     void midiLearned(const proto::MidiLearn& l) override;
     void error(u8 code) override;
+    void opFailed(const std::string& reason) override;
     void flashResult(const proto::FlashResult& r) override;
 
     // Client::Observer
@@ -118,14 +148,17 @@ private:
 
     std::unique_ptr<proto::LocalLink> link_;
     Options options_;
+    proto::SteadyClock steadyClock_;
+    proto::Clock* clock_ = nullptr;
     Socket listener_;
     Socket tcpListener_;
     std::vector<std::unique_ptr<Editor>> clients_;
     std::uint32_t nextId_ = 1;
     std::uint32_t origin_ = 0; // the editor whose call is executing
-    // The editors whose stores await the synth's answer, in order: the answer goes to that editor.
-    std::deque<std::uint32_t> storeOrigins_;
-    std::chrono::steady_clock::time_point idleSince_;
+    Op originOp_ = Op::Restart;
+    // The editors whose flash ops await the synth's answer, in order: the answer goes to that editor.
+    std::deque<FlashOrigin> flashOrigins_;
+    std::uint64_t idleSinceMs_ = 0;
     PanelWheels panelWheels_;
     PanelAnalogHandler panelAnalogHandler_;
 };

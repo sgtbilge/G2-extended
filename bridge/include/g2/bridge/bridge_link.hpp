@@ -8,16 +8,18 @@
 // synth-initiated news, and edits made by other editors, which a LocalLink
 // would never report.
 //
-// Without a bridge the status is NoDevice; tick() keeps trying to connect
-// (every reconnectMs) and, given the bridge executable, starts it. Calls made
-// while not attached are dropped, as a Client drops them when not connected.
+// TCP connections are non-blocking: DNS resolution (for non-IP hostnames) runs
+// off-thread and socket connect is polled inside tick() with a deadline and
+// exponential backoff, so tick() never stalls a UI thread.
 #pragma once
 
 #include "g2/bridge/socket.hpp"
 #include "g2/bridge/wire.hpp"
 #include "g2/proto/link.hpp"
 
-#include <chrono>
+#include <atomic>
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -25,16 +27,33 @@ namespace g2::bridge {
 
 class BridgeLink final : public proto::SynthLink {
 public:
+    enum class LinkState : u8 {
+        Disconnected = 0,
+        Resolving = 1,
+        Connecting = 2,
+        Handshaking = 3,
+        Attached = 4,
+        Incompatible = 5,
+        AuthFailed = 6,
+        ServerFull = 7,
+    };
+
     struct Options {
         std::string socketPath = defaultSocketPath();
         // When both tcpHost and tcpPort are set, connect over TCP instead of
         // the local Unix domain socket (used by tablet / remote editors).
         std::string tcpHost;
         std::uint16_t tcpPort = 0;
+        // Pairing PIN / token presented in Hello for TCP connections.
+        std::string authToken;
         // When set, a missing local bridge is started from this executable.
         std::string bridgeExecutable;
         std::vector<std::string> bridgeArguments;
         int reconnectMs = 1000;
+        int maxReconnectMs = 5000;
+        int connectTimeoutMs = 5000;
+        // Optional injected clock for deterministic tests; defaults to SteadyClock.
+        proto::Clock* clock = nullptr;
     };
 
     BridgeLink();
@@ -43,12 +62,14 @@ public:
 
     // Attached to a bridge (it said Welcome).
     bool attached() const { return attached_; }
+    LinkState linkState() const { return linkState_; }
+    const std::string& lastFailure() const { return lastFailure_; }
     std::uint32_t clientId() const { return clientId_; }
 
     void setListener(Listener* listener) override { listener_ = listener; }
     void tick() override;
 
-    proto::Status status() const override { return attached_ ? status_ : proto::Status::NoDevice; }
+    proto::Status status() const override;
     bool synced() const override { return attached_ && synced_; }
     std::string statusLine() const override;
     const proto::SynthState& state() const override { return state_; }
@@ -85,26 +106,43 @@ public:
     void setPanelAnalog(PanelAnalogControl control, float value);
 
 private:
+    struct ResolveJob {
+        std::atomic<bool> done{false};
+        bool ok = false;
+        std::string ip;
+    };
+
+    std::uint64_t nowMs() const { return clock_->nowMs(); }
     void tryAttach();
-    void detach();
+    void beginConnectTcp(const std::string& ip);
+    void sendHello();
+    void scheduleReconnect(LinkState nextState = LinkState::Disconnected);
+    void detach(LinkState nextState = LinkState::Disconnected);
     void handle(const MessageBuffer::Message& m);
     void event(Reader& r);
     void op(Writer&& w);
     void flush();
 
     Options options_;
+    proto::SteadyClock steadyClock_;
+    proto::Clock* clock_ = nullptr;
     Listener* listener_ = nullptr;
     Socket socket_;
+    std::shared_ptr<ResolveJob> resolveJob_;
     MessageBuffer in_;
     std::vector<std::uint8_t> out_;
+    LinkState linkState_ = LinkState::Disconnected;
     bool attached_ = false;      // Welcome received
     bool spawned_ = false;       // we started a bridge (once per detachment)
     std::uint32_t clientId_ = 0;
-    std::chrono::steady_clock::time_point nextAttempt_{};
+    std::uint64_t nextAttemptMs_ = 0;
+    std::uint64_t connectDeadlineMs_ = 0;
+    int currentReconnectMs_ = 1000;
     proto::Status status_ = proto::Status::NoDevice;
     proto::Status reported_ = proto::Status::NoDevice; // the status the listener last heard
     bool synced_ = false;
     std::string statusLine_;
+    std::string lastFailure_;
     proto::SynthState state_;
     std::uint64_t stateRevision_ = 0;
     PanelWheels panelWheels_;

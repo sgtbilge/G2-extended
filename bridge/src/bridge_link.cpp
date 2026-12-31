@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <thread>
 #include <utility>
 
 namespace g2::bridge {
@@ -11,35 +12,111 @@ using namespace g2::proto;
 
 BridgeLink::BridgeLink() : BridgeLink(Options{}) {}
 
-BridgeLink::BridgeLink(Options options) : options_(std::move(options)) {}
+BridgeLink::BridgeLink(Options options)
+    : options_(std::move(options)), clock_(options_.clock ? options_.clock : &steadyClock_),
+      currentReconnectMs_((std::max)(1, options_.reconnectMs))
+{
+}
 
 BridgeLink::~BridgeLink() = default;
+
+proto::Status BridgeLink::status() const
+{
+    if (attached_)
+        return status_;
+    if (linkState_ == LinkState::Incompatible)
+        return proto::Status::VersionMismatch;
+    return proto::Status::NoDevice;
+}
 
 std::string BridgeLink::statusLine() const
 {
     if (attached_)
         return statusLine_;
+    switch (linkState_) {
+    case LinkState::Resolving:
+    case LinkState::Connecting:
+    case LinkState::Handshaking:
+        return "Connecting to G2 bridge...";
+    case LinkState::Incompatible:
+    case LinkState::AuthFailed:
+    case LinkState::ServerFull:
+        return lastFailure_.empty() ? "Connection refused by G2 bridge" : lastFailure_;
+    case LinkState::Disconnected:
+    case LinkState::Attached:
+        break;
+    }
     return spawned_ ? "Starting the G2 bridge" : "No G2 bridge";
 }
 
 void BridgeLink::tick()
 {
+    const auto now = nowMs();
+
+    // 1. Poll asynchronous DNS resolution (for non-IP TCP hostnames).
+    if (linkState_ == LinkState::Resolving) {
+        if (resolveJob_ && resolveJob_->done.load(std::memory_order_acquire)) {
+            const bool ok = resolveJob_->ok;
+            const std::string ip = resolveJob_->ip;
+            resolveJob_.reset();
+            if (ok) {
+                beginConnectTcp(ip);
+            } else {
+                lastFailure_ = "Could not resolve host '" + options_.tcpHost + "'";
+                scheduleReconnect();
+            }
+        } else if (now >= connectDeadlineMs_) {
+            resolveJob_.reset();
+            lastFailure_ = "Timed out resolving host '" + options_.tcpHost + "'";
+            scheduleReconnect();
+        }
+        return;
+    }
+
+    // 2. Poll non-blocking TCP connect.
+    if (linkState_ == LinkState::Connecting) {
+        const auto st = socket_.pollConnect();
+        if (st == ConnectState::Connected) {
+            sendHello();
+            return;
+        }
+        if (st == ConnectState::Failed) {
+            lastFailure_ = "Could not connect to " + options_.tcpHost + ":" + std::to_string(options_.tcpPort);
+            scheduleReconnect();
+            return;
+        }
+        if (now >= connectDeadlineMs_) {
+            socket_.close();
+            lastFailure_ = "Connection timed out (" + options_.tcpHost + ":" + std::to_string(options_.tcpPort) + ")";
+            scheduleReconnect();
+        }
+        return;
+    }
+
+    // 3. Not connected: start an attempt once the backoff window has elapsed.
     if (!socket_.valid()) {
-        if (std::chrono::steady_clock::now() >= nextAttempt_)
+        if (linkState_ == LinkState::AuthFailed)
+            return; // wait for caller to supply a new token / recreate the link
+        if (now >= nextAttemptMs_)
             tryAttach();
         if (!socket_.valid())
             return;
     }
+
+    // 4. Connected or handshaking: read and process framed messages.
     std::array<std::uint8_t, 64 * 1024> buffer;
+    bool peerClosed = false;
     for (int reads = 0; reads < 256; ++reads) {
         const long n = socket_.read(buffer);
         if (n < 0) {
-            detach();
-            return;
+            peerClosed = true;
+            break;
         }
         if (n == 0)
             break;
         in_.append({buffer.data(), static_cast<std::size_t>(n)});
+        if (in_.corrupt())
+            break;
     }
     while (socket_.valid()) {
         auto m = in_.next();
@@ -47,42 +124,105 @@ void BridgeLink::tick()
             break;
         handle(*m);
     }
-    if (in_.corrupt()) {
+    if (!socket_.valid())
+        return; // handle() closed the socket (e.g. refused Welcome)
+    if (peerClosed || in_.corrupt()) {
+        detach();
+        return;
+    }
+    if (linkState_ == LinkState::Handshaking && now >= connectDeadlineMs_) {
+        lastFailure_ = "G2 bridge handshake timed out";
         detach();
         return;
     }
     flush();
 }
 
-void BridgeLink::tryAttach()
+void BridgeLink::beginConnectTcp(const std::string& ip)
 {
-    nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.reconnectMs);
-    if (!options_.tcpHost.empty() && options_.tcpPort != 0)
-        socket_ = Socket::connectTcp(options_.tcpHost, options_.tcpPort);
-    else
-        socket_ = Socket::connect(options_.socketPath);
-    if (!socket_.valid()) {
-        if (options_.tcpHost.empty() && !spawned_ && !options_.bridgeExecutable.empty()) {
-            spawned_ = spawnBridge(options_.bridgeExecutable, options_.bridgeArguments);
-            // Give it a moment before the next attempt.
-            nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds((std::min)(options_.reconnectMs, 200));
-        }
+    ConnectState initial = ConnectState::Failed;
+    socket_ = Socket::beginConnectTcpIp(ip, options_.tcpPort, &initial);
+    if (!socket_.valid() || initial == ConnectState::Failed) {
+        lastFailure_ = "Could not connect to " + options_.tcpHost + ":" + std::to_string(options_.tcpPort);
+        scheduleReconnect();
         return;
     }
+    connectDeadlineMs_ = nowMs() + static_cast<std::uint64_t>((std::max)(100, options_.connectTimeoutMs));
+    if (initial == ConnectState::Connected) {
+        sendHello();
+    } else {
+        linkState_ = LinkState::Connecting;
+        ++stateRevision_;
+    }
+}
+
+void BridgeLink::sendHello()
+{
     in_ = MessageBuffer{};
     out_.clear();
+    linkState_ = LinkState::Handshaking;
+    connectDeadlineMs_ = nowMs() + static_cast<std::uint64_t>((std::max)(100, options_.connectTimeoutMs));
     Writer w(MessageType::Hello);
     for (const char c : {'G', '2', 'B', 'R'})
         w.u8(static_cast<std::uint8_t>(c));
     w.u16(kProtocolVersion);
+    w.string(options_.authToken);
     out_ = w.finish();
     flush();
 }
 
-void BridgeLink::detach()
+void BridgeLink::scheduleReconnect(LinkState nextState)
+{
+    socket_.close();
+    resolveJob_.reset();
+    linkState_ = nextState;
+    const auto delay = static_cast<std::uint64_t>((std::max)(1, currentReconnectMs_));
+    nextAttemptMs_ = nowMs() + delay;
+    const int cap = (std::max)(options_.reconnectMs, options_.maxReconnectMs);
+    currentReconnectMs_ = (std::min)(cap, currentReconnectMs_ * 2);
+    ++stateRevision_;
+}
+
+void BridgeLink::tryAttach()
+{
+    if (!options_.tcpHost.empty() && options_.tcpPort != 0) {
+        if (isIpLiteral(options_.tcpHost)) {
+            beginConnectTcp(options_.tcpHost);
+            return;
+        }
+        auto job = std::make_shared<ResolveJob>();
+        resolveJob_ = job;
+        linkState_ = LinkState::Resolving;
+        connectDeadlineMs_ = nowMs() + static_cast<std::uint64_t>((std::max)(100, options_.connectTimeoutMs));
+        ++stateRevision_;
+        const std::string host = options_.tcpHost;
+        std::thread([job, host]() {
+            std::string ip;
+            job->ok = resolveHostToIp(host, ip);
+            job->ip = std::move(ip);
+            job->done.store(true, std::memory_order_release);
+        }).detach();
+        return;
+    }
+
+    socket_ = Socket::connect(options_.socketPath);
+    if (!socket_.valid()) {
+        if (!spawned_ && !options_.bridgeExecutable.empty()) {
+            spawned_ = spawnBridge(options_.bridgeExecutable, options_.bridgeArguments);
+            nextAttemptMs_ = nowMs() + static_cast<std::uint64_t>((std::min)((std::max)(1, options_.reconnectMs), 200));
+            return;
+        }
+        scheduleReconnect();
+        return;
+    }
+    sendHello();
+}
+
+void BridgeLink::detach(LinkState nextState)
 {
     const bool was = attached_;
     socket_.close();
+    resolveJob_.reset();
     attached_ = false;
     spawned_ = false;
     synced_ = false;
@@ -90,12 +230,18 @@ void BridgeLink::detach()
     in_ = MessageBuffer{};
     out_.clear();
     panelWheels_ = {};
+    linkState_ = nextState;
     ++stateRevision_;
-    nextAttempt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(options_.reconnectMs);
-    if (was && reported_ != Status::NoDevice) {
-        reported_ = Status::NoDevice;
+    const auto delay = static_cast<std::uint64_t>((std::max)(1, currentReconnectMs_));
+    nextAttemptMs_ = nowMs() + delay;
+    const int cap = (std::max)(options_.reconnectMs, options_.maxReconnectMs);
+    currentReconnectMs_ = (std::min)(cap, currentReconnectMs_ * 2);
+
+    const auto nextStatus = status();
+    if ((was || nextStatus != reported_) && nextStatus != reported_) {
+        reported_ = nextStatus;
         if (listener_)
-            listener_->statusChanged(Status::NoDevice);
+            listener_->statusChanged(reported_);
     }
 }
 
@@ -122,11 +268,52 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
     case MessageType::Welcome: {
         const auto version = r.u16();
         clientId_ = r.u32();
+        const auto rawReason = r.u8();
+        const auto reason = r.failed()
+            ? (version != kProtocolVersion ? RefuseReason::VersionMismatch : RefuseReason::None)
+            : static_cast<RefuseReason>(rawReason);
         if (version != kProtocolVersion || clientId_ == 0) {
-            detach(); // another bridge version: try again later (it may be replaced)
+            if (version != kProtocolVersion || reason == RefuseReason::VersionMismatch) {
+                lastFailure_ = "Incompatible G2 bridge (protocol v" + std::to_string(version)
+                             + ", expected v" + std::to_string(kProtocolVersion) + ")";
+                detach(LinkState::Incompatible);
+            } else if (reason == RefuseReason::AuthFailed) {
+                lastFailure_ = "Pairing PIN required or incorrect";
+                detach(LinkState::AuthFailed);
+            } else if (reason == RefuseReason::ServerFull) {
+                lastFailure_ = "G2 bridge connection limit reached";
+                detach(LinkState::ServerFull);
+            } else {
+                lastFailure_ = "Connection refused by G2 bridge";
+                detach(LinkState::Disconnected);
+            }
+            if (listener_ && !lastFailure_.empty())
+                listener_->opFailed(lastFailure_);
             return;
         }
         attached_ = true;
+        linkState_ = LinkState::Attached;
+        currentReconnectMs_ = (std::max)(1, options_.reconnectMs);
+        lastFailure_.clear();
+        ++stateRevision_;
+        return;
+    }
+    case MessageType::Ping:
+        if (socket_.valid()) {
+            const auto pong = Writer(MessageType::Pong).finish();
+            out_.insert(out_.end(), pong.begin(), pong.end());
+            flush();
+        }
+        return;
+    case MessageType::OpFailed: {
+        (void)r.u8(); // op
+        const auto reason = r.string();
+        if (!r.failed()) {
+            lastFailure_ = reason;
+            ++stateRevision_;
+            if (listener_)
+                listener_->opFailed(reason);
+        }
         return;
     }
     case MessageType::Status: {
@@ -248,8 +435,12 @@ std::uint8_t slotByte(int slot) { return slot >= 0 && slot <= 0xFF ? static_cast
 
 void BridgeLink::op(Writer&& w)
 {
-    if (!attached_)
+    if (!attached_) {
+        lastFailure_ = "Not connected to G2 bridge";
+        if (listener_)
+            listener_->opFailed(lastFailure_);
         return;
+    }
     const auto message = w.finish();
     out_.insert(out_.end(), message.begin(), message.end());
     flush();
@@ -264,7 +455,10 @@ void BridgeLink::sendPatch(int slot, const Patch& patch, const std::string& name
     std::vector<std::uint8_t> bytes;
     try {
         bytes = savePatch(patch);
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+        lastFailure_ = e.what();
+        if (listener_)
+            listener_->opFailed(lastFailure_);
         return;
     }
     op(std::move(opWriter(Op::SendPatch).u8(slotByte(slot)).bytes(bytes).string(name)));
@@ -275,7 +469,10 @@ void BridgeLink::sendPerformance(const Performance& perf, const std::string& nam
     std::vector<std::uint8_t> bytes;
     try {
         bytes = savePerformance(perf);
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+        lastFailure_ = e.what();
+        if (listener_)
+            listener_->opFailed(lastFailure_);
         return;
     }
     op(std::move(opWriter(Op::SendPerformance).bytes(bytes).string(name).u8(performanceMode ? (*performanceMode ? 1 : 0) : 2)));
@@ -383,7 +580,10 @@ void BridgeLink::edit(int slot, std::vector<Molecule> molecules)
     std::vector<std::uint8_t> bytes;
     try {
         bytes = encode(molecules);
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+        lastFailure_ = e.what();
+        if (listener_)
+            listener_->opFailed(lastFailure_);
         return;
     }
     op(std::move(opWriter(Op::Edit).u8(slotByte(slot)).bytes(bytes)));

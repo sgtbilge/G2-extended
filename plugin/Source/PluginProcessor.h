@@ -100,8 +100,9 @@ public:
     void setMixOut34(bool on) override;
     void setHostClock(bool on) override;
     bool networkShare() const override { return networkShare_; }
-    void setNetworkShare(bool on) override;
+    bool setNetworkShare(bool on, juce::String* error = nullptr) override;
     std::uint16_t networkSharePort() const override;
+    juce::String networkSharePin() const override;
 #endif
 
 private:
@@ -146,7 +147,7 @@ private:
     std::unique_ptr<SoundEngine> emulated_;
 #if G2FRESH_EMULATOR
     struct EmuNetworkBridge;
-    void attachEmulatorLink(class EmulatedSoundEngine& engine);
+    bool attachEmulatorLink(class EmulatedSoundEngine& engine, juce::String* error = nullptr);
     std::unique_ptr<EmuNetworkBridge> emuBridge_;
     bool networkShare_ = false;
 #endif

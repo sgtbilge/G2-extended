@@ -13,8 +13,17 @@ namespace g2::bridge {
 inline constexpr std::uint16_t kDefaultTcpPort = 17620;
 
 // Parses "[host:]port" (e.g. "17620", ":17620", "0.0.0.0:17620", "127.0.0.1:17620").
-// Empty host defaults to "0.0.0.0". Returns false on invalid syntax/port.
+// Empty host defaults to "127.0.0.1" (loopback; pass "0.0.0.0:PORT" explicitly for LAN).
+// Returns false on invalid syntax/port.
 bool parseTcpEndpoint(const std::string& spec, std::string& host, std::uint16_t& port);
+
+// True if `host` is a numeric IPv4 or IPv6 literal (requires no DNS lookup).
+bool isIpLiteral(const std::string& host);
+
+// Resolves a hostname (IPv4) into a numeric IP string; blocking — run off-thread.
+bool resolveHostToIp(const std::string& host, std::string& outIp);
+
+enum class ConnectState { InProgress, Connected, Failed };
 
 // The platform's socket handle (SOCKET on Windows, int elsewhere).
 using SocketHandle = std::intptr_t;
@@ -50,10 +59,14 @@ public:
     // Connects to a listening Unix socket. Invalid if no one listens there.
     static Socket connect(const std::string& path);
 
-    // A listening TCP socket on `host:port` (empty host = 0.0.0.0; port 0 = OS-assigned).
+    // A listening TCP socket on `host:port` (empty host = 127.0.0.1; port 0 = OS-assigned).
     static Socket listenTcp(const std::string& host, std::uint16_t port, std::string* error = nullptr);
-    // Connects to a listening TCP socket at `host:port`. Invalid on failure.
+    // Connects to a listening TCP socket at `host:port` (blocking; for tools/tests).
     static Socket connectTcp(const std::string& host, std::uint16_t port);
+    // Begins a non-blocking TCP connection to a numeric IP literal (`isIpLiteral(ip)`).
+    static Socket beginConnectTcpIp(const std::string& ip, std::uint16_t port, ConnectState* initialState = nullptr);
+    // Polls a non-blocking connect begun with `beginConnectTcpIp` without blocking.
+    ConnectState pollConnect();
 
     // A pending connection of a listening socket, or an invalid socket.
     Socket accept();
@@ -65,6 +78,7 @@ public:
     long write(std::span<const std::uint8_t> data);
 
     bool valid() const { return handle_ != kNoSocket; }
+    bool isTcp() const { return isTcp_; }
     SocketHandle handle() const { return handle_; }
     std::uint16_t localPort() const { return localPort_; }
     // Closes it; a listening socket also removes its file.

@@ -177,11 +177,19 @@ void Client::sendRealtime(const Bubble& b)
 {
     if (status_ != Status::Connected)
         return;
+    std::vector<std::vector<u8>> frames;
+    try {
+        frames = framesFor(b);
+    } catch (const std::exception& e) {
+        if (listener_)
+            listener_->opFailed(e.what());
+        return;
+    }
     if (!user_.empty()) {
         user_.push_back({[b] { return b; }, {}, true});
         return;
     }
-    for (const auto& frame : framesFor(b))
+    for (const auto& frame : frames)
         sendFrame(frame);
 }
 
@@ -201,20 +209,29 @@ void Client::sendNext()
         } else {
             break;
         }
-        const auto bubble = p.make();
-        if (!bubble)
+        std::optional<Bubble> bubble;
+        std::vector<std::vector<u8>> frames;
+        try {
+            bubble = p.make();
+            if (!bubble)
+                continue;
+            frames = framesFor(*bubble);
+        } catch (const std::exception& e) {
+            if (listener_)
+                listener_->opFailed(e.what());
             continue;
+        }
         if (p.realtime) {
-            for (const auto& frame : framesFor(*bubble))
+            for (const auto& frame : frames)
                 sendFrame(frame);
             continue;
         }
+        if (frames.empty())
+            continue;
         Outstanding o;
-        o.frames = framesFor(*bubble);
+        o.frames = std::move(frames);
         o.handler = std::move(p.handler);
         o.retriesLeft = options_.retries;
-        if (o.frames.empty())
-            continue;
         outstanding_ = std::move(o);
         sendFrame(outstanding_->frames.front());
     }
@@ -809,13 +826,21 @@ void Client::sendPatch(int slot, const Patch& patch, const std::string& name)
 {
     if (slot < 0 || slot >= kSlots)
         return;
-    const auto bubble = patchUpload(static_cast<u8>(slot), patch, name);
+    Bubble bubble;
+    try {
+        bubble = patchUpload(static_cast<u8>(slot), patch, name);
+        (void)framesFor(bubble); // validate encoded frame/section sizes before touching mirror
+    } catch (const std::exception& e) {
+        if (listener_)
+            listener_->opFailed(e.what());
+        return;
+    }
     // The mirror takes the patch when it goes out, as the original applies a
     // bubble when it sends it (CPatch::UserBubbleOutput @000d5e74): a read of
     // the slot still queued before it must not undo it. Then the synth
     // reports the load, and the editor sends 70 and, once, 2E (as after a
     // real G2's upload; CPatch::CleanDirtyData).
-    enqueueUser([this, slot, bubble, patch, name] {
+    enqueueUser([this, slot, bubble = std::move(bubble), patch, name] {
         auto& s = state_.slots[static_cast<std::size_t>(slot)];
         s.patch = patch;
         s.name = name;
@@ -828,6 +853,15 @@ void Client::sendPatch(int slot, const Patch& patch, const std::string& name)
 
 void Client::sendPerformance(const Performance& perf, const std::string& name, std::optional<bool> performanceMode)
 {
+    Bubble bubble;
+    try {
+        bubble = performanceUpload(perf, name);
+        (void)framesFor(bubble); // validate encoded sizes before touching mirror or perfMode
+    } catch (const std::exception& e) {
+        if (listener_)
+            listener_->opFailed(e.what());
+        return;
+    }
     // CSynth::CleanDirtyData @0011f394: when the synth's performance mode is
     // not the one the upload wants (off for a patch sent alone, the original's
     // "void" performance), a 03 with only that changed goes first.
@@ -840,8 +874,7 @@ void Client::sendPerformance(const Performance& perf, const std::string& name, s
         applied(kSlotSynth, SynthData{settings});
         return Bubble::synth({SynthData{settings}});
     });
-    const auto bubble = performanceUpload(perf, name);
-    enqueueUser([this, bubble, perf, name] {
+    enqueueUser([this, bubble = std::move(bubble), perf, name] {
         state_.setPerformance(perf, name);
         notifyStateReplaced();
         for (int slot = 0; slot < kSlots; ++slot) {
@@ -862,6 +895,15 @@ void Client::applyEdit(int slot, const Molecule& m)
 
 void Client::editBubble(int slot, std::vector<Molecule> molecules)
 {
+    if (slot != kSlotSynth && (slot < 0 || slot >= kSlots))
+        return;
+    try {
+        (void)framesFor(slot == kSlotSynth ? perfBubble(molecules) : slotBubble(slot, molecules));
+    } catch (const std::exception& e) {
+        if (listener_)
+            listener_->opFailed(e.what());
+        return;
+    }
     if (slot == kSlotSynth) {
         // A performance edit (11, 29, 07, 0F, 3F, 1C...): one P bubble
         // (CPerformance::UserBubbleOutput @0010040c), applied at once.
@@ -871,8 +913,6 @@ void Client::editBubble(int slot, std::vector<Molecule> molecules)
         enqueueUser([this, molecules = std::move(molecules)] { return perfBubble(molecules); });
         return;
     }
-    if (slot < 0 || slot >= kSlots)
-        return;
     for (const auto& m : molecules)
         applyEdit(slot, m);
     enqueueUser([this, slot, molecules = std::move(molecules)] {

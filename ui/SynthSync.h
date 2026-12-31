@@ -235,6 +235,7 @@ private:
     void flashResult(const g2::proto::FlashResult&) override;
     void performanceChanged() override;
     void error(g2::u8 code) override;
+    void opFailed(const std::string& reason) override;
     // The virtual G2 makes its LEDs and meters move, so they can be seen.
     void animateVirtualLeds();
 

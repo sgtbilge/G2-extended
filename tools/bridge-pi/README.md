@@ -1,6 +1,12 @@
 # Nord Modular G2 Raspberry Pi Bridge (`g2bridge`)
 
-Turns a Raspberry Pi Zero 2 W (or Pi 3/4/5) into a plug-and-play wireless/LAN bridge for any **iPad (iPadOS 13+)** or **Android** tablet running the G2 companion app — as well as desktop `G2-extended` instances on the same network.
+Turns a Raspberry Pi Zero 2 W (or Pi 3/4/5) into a plug-and-play wireless/LAN bridge for any **iPad (iPadOS 15+)** or **Android** tablet running the G2 companion app.
+
+## Security & Pairing
+
+- TCP listeners require a pairing PIN by default (`--pin <PIN>`, or an auto-generated 6-digit PIN logged on startup via `journalctl -u g2bridge`).
+- Destructive operations over TCP (`StoreToFlash`, `DeleteFromFlash`, `DeleteFlashBank`, `SetSynthSettings`) are **disabled by default**. To enable them on a trusted studio LAN, set `G2BRIDGE_ARGS="--pin 123456 --allow-remote-write"` in `/etc/g2bridge.env` (`chmod 600 /etc/g2bridge.env`).
+- Bare `--listen` defaults to loopback (`127.0.0.1:17620`); `g2bridge.service` explicitly binds `0.0.0.0:17620` for LAN tablet access.
 
 ## Quick Setup (Raspberry Pi OS Lite 64-bit)
 

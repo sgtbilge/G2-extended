@@ -992,9 +992,14 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
     case kEmulatorNetworkShare: {
         const bool on = emulator_->networkShare();
         const auto port = emulator_->networkSharePort();
-        const juce::String label = (on && port != 0)
-            ? ("Share on Network (TCP :" + juce::String(port) + ")")
-            : "Share on Network (TCP :17620)";
+        const auto pin = emulator_->networkSharePin();
+        juce::String label = "Share on Network (TCP :17620)";
+        if (on && port != 0) {
+            label = "Share on Network (TCP :" + juce::String(port);
+            if (pin.isNotEmpty())
+                label += ", PIN " + pin;
+            label += ")";
+        }
         m.addItem(item(kEmulatorNetworkShare, label, {}, true, on));
         break;
     }
@@ -1177,10 +1182,15 @@ void MainView::menuItemSelected(int id, int)
     }
     if (id == kEmulatorNetworkShare && emulator_ != nullptr) {
         const bool next = !emulator_->networkShare();
-        emulator_->setNetworkShare(next);
-        if (next && emulator_->networkSharePort() != 0) {
+        juce::String error;
+        const bool ok = emulator_->setNetworkShare(next, &error);
+        if (!ok) {
+            setStatus("Could not share Emulated G2 on network: "
+                      + (error.isNotEmpty() ? error : juce::String("TCP port 17620 unavailable")));
+        } else if (next && emulator_->networkSharePort() != 0) {
+            const auto pin = emulator_->networkSharePin();
             setStatus("Emulated G2 shared on TCP :" + juce::String(emulator_->networkSharePort())
-                      + " — connect G2Tablet to this Mac's IP:" + juce::String(emulator_->networkSharePort()));
+                      + (pin.isNotEmpty() ? (" — Pairing PIN: " + pin) : juce::String{}));
         } else if (next) {
             setStatus("Emulated G2 network share enabled (TCP :17620 when Emulated G2 starts)");
         } else {

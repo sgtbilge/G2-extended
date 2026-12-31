@@ -165,3 +165,13 @@ TEST_CASE("a new patch and a new performance, as the original makes them")
         CHECK(perf.header.slots[s].patchName == "No name");
     }
 }
+
+TEST_CASE("a patch with fewer than 120 knobs is normalised to kKnobCount on load")
+{
+    Patch base = Patch::makeDefault();
+    auto sections = base.toSections();
+    auto& km = std::get<file::KnobMap>(sections[10].payload);
+    km.knobs.resize(12);
+    const Patch loaded = Patch::fromSections(sections);
+    CHECK(loaded.knobs.size() == kKnobCount);
+}

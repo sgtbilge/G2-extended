@@ -3,6 +3,8 @@
 #include "EmulatorFollow.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <random>
 #include <utility>
 #include "AudioIo.h"
 #include "PluginEditor.h"
@@ -16,6 +18,10 @@
 #include "g2/bridge/server.hpp"
 #include "g2emu/speedtest.hpp"
 #include "g2emu/transport.hpp"
+#ifdef __APPLE__
+#include <arpa/inet.h>
+#include <dns_sd.h>
+#endif
 #endif
 
 // The state stored in the host project (and by the stand-alone app between
@@ -130,39 +136,88 @@ G2EditorProcessor::~G2EditorProcessor()
 }
 
 #if G2FRESH_EMULATOR
+namespace {
+
+std::string randomHexToken()
+{
+    std::random_device rd;
+    std::mt19937_64 gen(rd());
+    const auto a = gen();
+    const auto b = gen();
+    char buf[33];
+    std::snprintf(buf, sizeof buf, "%016llx%016llx",
+                  static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+    return buf;
+}
+
+} // namespace
+
 struct G2EditorProcessor::EmuNetworkBridge final : private juce::Timer {
     g2::bridge::BridgeServer server;
+#ifdef __APPLE__
+    DNSServiceRef bonjourRef = nullptr;
+#endif
 
     EmuNetworkBridge(std::unique_ptr<g2::proto::LocalLink> link, g2::bridge::BridgeServer::Options opts)
         : server(std::move(link), std::move(opts)) {}
 
-    bool start()
+    bool start(std::string* error = nullptr)
     {
-        if (!server.start())
+        if (!server.start(error))
             return false;
+#ifdef __APPLE__
+        // Advertise _g2bridge._tcp over Bonjour so G2Tablet discovers this desktop host (T-32).
+        std::vector<std::uint8_t> txt;
+        auto addTxt = [&](const char* kv) {
+            const auto len = static_cast<std::uint8_t>(std::strlen(kv));
+            txt.push_back(len);
+            txt.insert(txt.end(), kv, kv + len);
+        };
+        const std::string protoRec = "proto=" + std::to_string(g2::bridge::kProtocolVersion);
+        addTxt(protoRec.c_str());
+        addTxt("device=G2-extended");
+        addTxt("pin=required");
+        DNSServiceRegister(&bonjourRef, 0, 0, "G2-extended Emulated G2", "_g2bridge._tcp",
+                           nullptr, nullptr, htons(server.tcpPort()),
+                           static_cast<std::uint16_t>(txt.size()), txt.data(), nullptr, nullptr);
+#endif
         startTimerHz(100);
         return true;
     }
 
-    ~EmuNetworkBridge() override { stopTimer(); }
+    ~EmuNetworkBridge() override
+    {
+        stopTimer();
+#ifdef __APPLE__
+        if (bonjourRef != nullptr) {
+            DNSServiceRefDeallocate(bonjourRef);
+            bonjourRef = nullptr;
+        }
+#endif
+    }
 
 private:
     void timerCallback() override { server.pump(0); }
 };
 
-void G2EditorProcessor::attachEmulatorLink(EmulatedSoundEngine& engine)
+bool G2EditorProcessor::attachEmulatorLink(EmulatedSoundEngine& engine, juce::String* error)
 {
     synth_.disconnect();
     emuBridge_.reset();
     if (networkShare_) {
+        const std::string adminToken = randomHexToken();
         g2::bridge::BridgeServer::Options opts;
         opts.socketPath.clear();
         opts.tcpListen = true;
-        opts.tcpHost = "0.0.0.0";
+        opts.tcpHost = "0.0.0.0"; // explicitly opted in via "Share on Network"
         opts.tcpPort = g2::bridge::kDefaultTcpPort;
+        opts.requireTcpAuth = true;
+        opts.adminToken = adminToken;
+        opts.allowTcpDestructiveOps = false;
         opts.stay = true;
         auto bridge = std::make_unique<EmuNetworkBridge>(g2emu::emulatedG2Link(engine.machine()), opts);
-        if (bridge->start()) {
+        std::string bindError;
+        if (bridge->start(&bindError)) {
             bridge->server.setPanelWheels({true, modWheel_.load(), globalWheel1_.load(), globalWheel2_.load(), pitchStick_.load()});
             bridge->server.setPanelAnalogHandler([this](g2::bridge::PanelAnalogControl ctrl, float val) {
                 using C = g2::bridge::PanelAnalogControl;
@@ -179,28 +234,42 @@ void G2EditorProcessor::attachEmulatorLink(EmulatedSoundEngine& engine)
             linkOpts.socketPath.clear();
             linkOpts.tcpHost = "127.0.0.1";
             linkOpts.tcpPort = port;
+            linkOpts.authToken = adminToken;
             linkOpts.reconnectMs = 100;
             synth_.connectEmulated(std::make_unique<g2::bridge::BridgeLink>(linkOpts));
-            return;
+            return true;
         }
+        // Sharing failed (e.g. port 17620 already in use by another instance): clear flag and report (X-34).
+        networkShare_ = false;
+        if (error != nullptr)
+            *error = bindError.empty() ? juce::String("Could not bind TCP port 17620") : juce::String(bindError);
+        synth_.connectEmulated(g2emu::emulatedG2Link(engine.machine()));
+        return false;
     }
     synth_.connectEmulated(g2emu::emulatedG2Link(engine.machine()));
+    return true;
 }
 
-void G2EditorProcessor::setNetworkShare(bool on)
+bool G2EditorProcessor::setNetworkShare(bool on, juce::String* error)
 {
     if (networkShare_ == on)
-        return;
+        return true;
     networkShare_ = on;
     if (emulated_ != nullptr) {
         emulatedSentGeneration_ = -1;
-        attachEmulatorLink(static_cast<EmulatedSoundEngine&>(*emulated_));
+        return attachEmulatorLink(static_cast<EmulatedSoundEngine&>(*emulated_), error);
     }
+    return true;
 }
 
 std::uint16_t G2EditorProcessor::networkSharePort() const
 {
     return emuBridge_ ? emuBridge_->server.tcpPort() : 0;
+}
+
+juce::String G2EditorProcessor::networkSharePin() const
+{
+    return emuBridge_ ? juce::String(emuBridge_->server.authToken()) : juce::String{};
 }
 #endif
 

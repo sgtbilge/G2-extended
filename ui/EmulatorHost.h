@@ -46,9 +46,15 @@ public:
     virtual bool mixOut34() const { return false; }
     // Shares the running Emulated G2 over TCP (g2bridge protocol, default port 17620)
     // so remote tablet companions (G2Tablet on iPad/Android) can use it as live hardware.
+    // Returns false and writes `error` if listening failed (networkShare() stays false).
     virtual bool networkShare() const { return false; }
-    virtual void setNetworkShare(bool on) { juce::ignoreUnused(on); }
+    virtual bool setNetworkShare(bool on, juce::String* error = nullptr)
+    {
+        juce::ignoreUnused(on, error);
+        return false;
+    }
     virtual std::uint16_t networkSharePort() const { return 0; }
+    virtual juce::String networkSharePin() const { return {}; }
     // The panel's Master Level knob, 0 .. 1 (kept by the host with the project).
     virtual float masterLevel() const { return 1.0f; }
     virtual void setMixOut34(bool on) { juce::ignoreUnused(on); }

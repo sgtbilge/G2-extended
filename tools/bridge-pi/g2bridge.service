@@ -7,7 +7,9 @@ Wants=network-online.target
 Type=simple
 User=g2bridge
 Group=plugdev
-ExecStart=/usr/local/bin/g2bridge --stay --no-unix --listen 0.0.0.0:17620 --verbose
+# Optional /etc/g2bridge.env can set G2BRIDGE_PIN=123456 and/or G2BRIDGE_EXTRA_ARGS=--allow-remote-write
+EnvironmentFile=-/etc/g2bridge.env
+ExecStart=/usr/local/bin/g2bridge --stay --no-unix --listen 0.0.0.0:17620 --verbose $G2BRIDGE_ARGS
 Restart=always
 RestartSec=2
 

@@ -229,6 +229,7 @@ Patch Patch::fromSections(std::span<const Section> s)
         p.morphs.push_back({morph.variations[i].legacyDials, morph.variations[i].morphs});
     }
     p.knobs = knobs.knobs;
+    p.knobs.resize(kKnobCount);
     p.controllers = ctrls.controllers;
     return p;
 }

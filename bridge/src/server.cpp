@@ -3,14 +3,41 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <random>
 
 namespace g2::bridge {
 
 using namespace g2::proto;
 
+namespace {
+
+bool constantTimeEquals(const std::string& a, const std::string& b)
+{
+    if (a.size() != b.size())
+        return false;
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+std::string generatePin()
+{
+    std::random_device rd;
+    std::mt19937 gen(rd());
+    std::uniform_int_distribution<int> dist(0, 999999);
+    char buf[8];
+    std::snprintf(buf, sizeof buf, "%06d", dist(gen));
+    return buf;
+}
+
+} // namespace
+
 BridgeServer::BridgeServer(std::unique_ptr<LocalLink> link, Options options)
-    : link_(std::move(link)), options_(std::move(options)), idleSince_(std::chrono::steady_clock::now())
+    : link_(std::move(link)), options_(std::move(options)), clock_(options_.clock ? options_.clock : &steadyClock_),
+      idleSinceMs_(clock_->nowMs())
 {
     link_->client().setObserver(this);
     link_->setListener(this);
@@ -30,6 +57,8 @@ bool BridgeServer::start(std::string* error)
             return false;
     }
     if (options_.tcpListen) {
+        if (options_.requireTcpAuth && options_.authToken.empty())
+            options_.authToken = generatePin();
         tcpListener_ = Socket::listenTcp(options_.tcpHost, options_.tcpPort, error);
         if (!tcpListener_.valid()) {
             listener_.close();
@@ -41,7 +70,7 @@ bool BridgeServer::start(std::string* error)
             *error = "no listener configured";
         return false;
     }
-    idleSince_ = std::chrono::steady_clock::now();
+    idleSinceMs_ = nowMs();
     return true;
 }
 
@@ -49,8 +78,8 @@ bool BridgeServer::shouldExit() const
 {
     if (options_.stay || !clients_.empty())
         return false;
-    const auto idle = std::chrono::steady_clock::now() - idleSince_;
-    return idle >= std::chrono::milliseconds(options_.idleExitMs);
+    const auto now = nowMs();
+    return now >= idleSinceMs_ && (now - idleSinceMs_) >= static_cast<std::uint64_t>((std::max)(0, options_.idleExitMs));
 }
 
 void BridgeServer::pump(int waitMs)
@@ -66,17 +95,85 @@ void BridgeServer::pump(int waitMs)
 
     acceptAll();
     readAll();
-    link_->tick();
+    try {
+        link_->tick();
+    } catch (const std::exception&) {
+        // Last-resort containment: never let an internal protocol exception terminate the host/bridge.
+    }
+
+    const auto now = nowMs();
+    for (auto& c : clients_) {
+        if (c->dead)
+            continue;
+        if (!c->hello) {
+            if (options_.helloTimeoutMs > 0 && now >= c->sinceMs
+                && now - c->sinceMs > static_cast<std::uint64_t>(options_.helloTimeoutMs))
+                c->dead = true; // not an editor
+            continue;
+        }
+        if (options_.clientTimeoutMs > 0 && now >= c->lastRecvMs
+            && now - c->lastRecvMs >= static_cast<std::uint64_t>(options_.clientTimeoutMs)) {
+            c->dead = true; // silent/sleeping peer timed out
+            continue;
+        }
+        if (options_.pingIntervalMs > 0 && now >= c->lastRecvMs
+            && now - c->lastRecvMs >= static_cast<std::uint64_t>(options_.pingIntervalMs)
+            && now >= c->lastPingMs
+            && now - c->lastPingMs >= static_cast<std::uint64_t>(options_.pingIntervalMs)) {
+            send(*c, Writer(MessageType::Ping).finish());
+            c->lastPingMs = now;
+        }
+    }
+
     flushAll();
 
-    const auto now = std::chrono::steady_clock::now();
-    for (auto& c : clients_)
-        if (!c->hello && now - c->since > std::chrono::milliseconds(options_.helloTimeoutMs))
-            c->dead = true; // not an editor
+    bool releasedAny = false;
+    for (auto& c : clients_) {
+        if (c->dead) {
+            cleanupClient(*c);
+            releasedAny = true;
+        }
+    }
     const auto before = clients_.size();
     std::erase_if(clients_, [](const auto& c) { return c->dead; });
+    if (releasedAny) {
+        try {
+            link_->tick();
+        } catch (const std::exception&) {
+        }
+    }
     if (before > 0 && clients_.empty())
-        idleSince_ = std::chrono::steady_clock::now();
+        idleSinceMs_ = nowMs();
+}
+
+void BridgeServer::cleanupClient(Editor& c)
+{
+    for (int note = 0; note < 128; ++note) {
+        if (!c.heldNotes[static_cast<std::size_t>(note)])
+            continue;
+        c.heldNotes[static_cast<std::size_t>(note)] = false;
+        bool stillHeld = false;
+        for (const auto& other : clients_) {
+            if (other->id != c.id && !other->dead && other->heldNotes[static_cast<std::size_t>(note)]) {
+                stillHeld = true;
+                break;
+            }
+        }
+        if (!stillHeld)
+            link_->playNote(static_cast<u8>(note), false);
+    }
+    if (c.pitchStickMoved) {
+        c.pitchStickMoved = false;
+        bool stillMoved = false;
+        for (const auto& other : clients_) {
+            if (other->id != c.id && !other->dead && other->pitchStickMoved) {
+                stillMoved = true;
+                break;
+            }
+        }
+        if (!stillMoved && panelAnalogHandler_)
+            panelAnalogHandler_(PanelAnalogControl::PitchStick, 0.5f);
+    }
 }
 
 void BridgeServer::acceptAll()
@@ -88,10 +185,25 @@ void BridgeServer::acceptAll()
             Socket s = sock.accept();
             if (!s.valid())
                 return;
+            if (options_.maxClients > 0 && clients_.size() >= options_.maxClients) {
+                const auto refuse = Writer(MessageType::Welcome)
+                                        .u16(kProtocolVersion)
+                                        .u32(0)
+                                        .u8(static_cast<u8>(RefuseReason::ServerFull))
+                                        .finish();
+                s.write(refuse);
+                s.close();
+                continue;
+            }
+            const auto now = nowMs();
             auto c = std::make_unique<Editor>();
             c->id = nextId_++;
+            c->isTcp = s.isTcp();
+            c->isAdmin = !c->isTcp; // local Unix socket clients are trusted
             c->socket = std::move(s);
-            c->since = std::chrono::steady_clock::now();
+            c->sinceMs = now;
+            c->lastRecvMs = now;
+            c->lastPingMs = now;
             clients_.push_back(std::move(c));
         }
     };
@@ -104,23 +216,34 @@ void BridgeServer::readAll()
     std::array<std::uint8_t, 64 * 1024> buffer;
     for (std::size_t i = 0; i < clients_.size(); ++i) {
         auto& c = *clients_[i];
-        for (int reads = 0; reads < 64 && !c.dead; ++reads) {
+        bool peerClosed = false;
+        for (int reads = 0; reads < 64 && !c.dead && !peerClosed; ++reads) {
             const long n = c.socket.read(buffer);
             if (n < 0) {
-                c.dead = true;
+                peerClosed = true;
                 break;
             }
             if (n == 0)
                 break;
+            c.lastRecvMs = nowMs();
             c.in.append({buffer.data(), static_cast<std::size_t>(n)});
+            if (c.in.corrupt())
+                break;
         }
+        // Drain every complete message already buffered BEFORE honouring EOF
+        // so commands sent right before closing (e.g. note-off, store) are not lost (X-15).
         while (!c.dead) {
             auto m = c.in.next();
             if (!m)
                 break;
-            handle(c, *m);
+            try {
+                handle(c, *m);
+            } catch (const std::exception& e) {
+                sendOpFailed(c, originOp_, e.what());
+                origin_ = 0;
+            }
         }
-        if (c.in.corrupt())
+        if (peerClosed || c.in.corrupt())
             c.dead = true;
     }
 }
@@ -159,6 +282,11 @@ void BridgeServer::send(Editor& c, std::vector<std::uint8_t> message)
     c.out.insert(c.out.end(), message.begin(), message.end());
 }
 
+void BridgeServer::sendOpFailed(Editor& c, Op op, const std::string& reason)
+{
+    send(c, Writer(MessageType::OpFailed).u8(static_cast<u8>(op)).string(reason).finish());
+}
+
 void BridgeServer::broadcast(const std::vector<std::uint8_t>& message, std::uint32_t except)
 {
     for (auto& c : clients_)
@@ -179,19 +307,49 @@ void BridgeServer::handle(Editor& c, const MessageBuffer::Message& m)
         const auto version = r.u16();
         if (r.failed() || std::memcmp(magic, "G2BR", 4) != 0 || version != kProtocolVersion) {
             // One attempt to tell the editor our version (client id 0: refused).
-            const auto welcome = Writer(MessageType::Welcome).u16(kProtocolVersion).u32(0).finish();
+            const auto welcome = Writer(MessageType::Welcome)
+                                     .u16(kProtocolVersion)
+                                     .u32(0)
+                                     .u8(static_cast<u8>(RefuseReason::VersionMismatch))
+                                     .finish();
             c.socket.write(welcome);
             c.dead = true;
             return;
         }
+        const std::string token = r.string(); // optional on local Unix; required on TCP when requireTcpAuth
+        if (c.isTcp) {
+            const bool matchedAdmin = !options_.adminToken.empty() && constantTimeEquals(token, options_.adminToken);
+            const bool matchedAuth = !options_.authToken.empty() && constantTimeEquals(token, options_.authToken);
+            if (options_.requireTcpAuth && !matchedAdmin && !matchedAuth) {
+                const auto welcome = Writer(MessageType::Welcome)
+                                         .u16(kProtocolVersion)
+                                         .u32(0)
+                                         .u8(static_cast<u8>(RefuseReason::AuthFailed))
+                                         .finish();
+                c.socket.write(welcome);
+                c.dead = true;
+                return;
+            }
+            if (matchedAdmin)
+                c.isAdmin = true;
+        }
         c.hello = true;
-        send(c, Writer(MessageType::Welcome).u16(kProtocolVersion).u32(c.id).finish());
+        c.in.setMaxMessage(kMaxMessage);
+        c.lastRecvMs = nowMs();
+        c.lastPingMs = c.lastRecvMs;
+        send(c, Writer(MessageType::Welcome)
+                    .u16(kProtocolVersion)
+                    .u32(c.id)
+                    .u8(static_cast<u8>(RefuseReason::None))
+                    .finish());
         sendSnapshot(c);
         send(c, statusMessage());
         if (panelWheels_.valid)
             send(c, panelAnalogMessage());
         return;
     }
+    case MessageType::Pong:
+        return; // lastRecvMs already updated in readAll()
     case MessageType::Op:
         if (!c.hello) {
             c.dead = true;
@@ -208,8 +366,16 @@ void BridgeServer::execute(Editor& c, Reader& r)
 {
     origin_ = c.id;
     const auto op = static_cast<Op>(r.u8());
+    originOp_ = op;
     auto& l = *link_;
     const auto loc = [](u8 v) { return static_cast<Location>(v); };
+    const auto requireWriteAllowed = [&]() -> bool {
+        if (c.isTcp && !c.isAdmin && !options_.allowTcpDestructiveOps) {
+            sendOpFailed(c, op, "Flash and synth settings writes are disabled for remote TCP clients");
+            return false;
+        }
+        return true;
+    };
     switch (op) {
     case Op::Restart: l.restart(); break;
     case Op::Resync: l.resync(); break;
@@ -221,8 +387,8 @@ void BridgeServer::execute(Editor& c, Reader& r)
         if (!r.failed()) {
             try {
                 l.sendPatch(slot, loadPatch(bytes), name);
-            } catch (const std::exception&) {
-                // not a patch: ignored
+            } catch (const std::exception& e) {
+                sendOpFailed(c, op, e.what());
             }
         }
         break;
@@ -235,7 +401,8 @@ void BridgeServer::execute(Editor& c, Reader& r)
         if (!r.failed()) {
             try {
                 l.sendPerformance(loadPerformance(bytes), name, performanceMode);
-            } catch (const std::exception&) {
+            } catch (const std::exception& e) {
+                sendOpFailed(c, op, e.what());
             }
         }
         break;
@@ -327,36 +494,62 @@ void BridgeServer::execute(Editor& c, Reader& r)
         if (!r.failed()) {
             if (op == Op::LoadFromFlash) {
                 l.loadFromFlash(slot, bank, prog);
-            } else {
-                storeOrigins_.push_back(c.id);
-                l.storeToFlash(slot, bank, prog);
+            } else if (requireWriteAllowed()) {
+                if (slot < 0 || slot > kSlotSynth) {
+                    sendOpFailed(c, op, "Invalid flash store slot");
+                } else if (!l.connected()) {
+                    sendOpFailed(c, op, "Synth not connected");
+                } else {
+                    flashOrigins_.push_back({c.id, Op::StoreToFlash});
+                    l.storeToFlash(slot, bank, prog);
+                }
             }
         }
         break;
     }
     case Op::SetSynthSettings: {
         const auto m = r.molecule();
-        if (const auto* d = m ? std::get_if<SynthData>(&*m) : nullptr; d && !r.failed())
-            l.setSynthSettings(d->settings);
+        if (const auto* d = m ? std::get_if<SynthData>(&*m) : nullptr; d && !r.failed()) {
+            if (requireWriteAllowed())
+                l.setSynthSettings(d->settings);
+        }
         break;
     }
     case Op::PlayNote: {
         const auto note = r.u8();
         const bool on = r.u8() != 0;
-        if (!r.failed())
+        if (!r.failed()) {
+            c.heldNotes[static_cast<std::size_t>(note & 0x7Fu)] = on;
             l.playNote(note, on);
+        }
         break;
     }
     case Op::DeleteFromFlash: {
         const auto type = r.u8(), bank = r.u8(), prog = r.u8();
-        if (!r.failed())
-            l.deleteFromFlash(type, bank, prog);
+        if (!r.failed() && requireWriteAllowed()) {
+            if (type > 1) {
+                sendOpFailed(c, op, "Invalid flash delete type");
+            } else if (!l.connected()) {
+                sendOpFailed(c, op, "Synth not connected");
+            } else {
+                flashOrigins_.push_back({c.id, Op::DeleteFromFlash});
+                l.deleteFromFlash(type, bank, prog);
+            }
+        }
         break;
     }
     case Op::DeleteFlashBank: {
         const auto type = r.u8(), bank = r.u8();
-        if (!r.failed())
-            l.deleteFlashBank(type, bank);
+        if (!r.failed() && requireWriteAllowed()) {
+            if (type > 1) {
+                sendOpFailed(c, op, "Invalid flash delete bank type");
+            } else if (!l.connected()) {
+                sendOpFailed(c, op, "Synth not connected");
+            } else {
+                flashOrigins_.push_back({c.id, Op::DeleteFlashBank});
+                l.deleteFlashBank(type, bank);
+            }
+        }
         break;
     }
     case Op::DumpOne:
@@ -365,15 +558,27 @@ void BridgeServer::execute(Editor& c, Reader& r)
     case Op::Edit: {
         const int slot = r.u8();
         const auto bytes = r.bytes();
-        if (!r.failed())
-            l.edit(slot, decode(bytes));
+        if (!r.failed()) {
+            if (bytes.size() > kMaxEditBody) {
+                sendOpFailed(c, op, "Edit payload exceeds size limit");
+            } else {
+                try {
+                    l.edit(slot, decode(bytes));
+                } catch (const std::exception& e) {
+                    sendOpFailed(c, op, e.what());
+                }
+            }
+        }
         break;
     }
     case Op::SetPanelAnalog: {
-        const auto ctrl = static_cast<PanelAnalogControl>(r.u8());
+        const u8 rawCtrl = r.u8();
         const auto raw = r.u16();
-        if (!r.failed() && panelAnalogHandler_) {
+        if (!r.failed() && isValidPanelAnalogControl(rawCtrl) && panelAnalogHandler_) {
+            const auto ctrl = static_cast<PanelAnalogControl>(rawCtrl);
             const float val = std::clamp(static_cast<float>(raw) / 65535.0f, 0.0f, 1.0f);
+            if (ctrl == PanelAnalogControl::PitchStick)
+                c.pitchStickMoved = std::abs(val - 0.5f) > 0.001f;
             panelAnalogHandler_(ctrl, val);
         }
         break;
@@ -499,7 +704,7 @@ void BridgeServer::stateReplaced()
 void BridgeServer::statusChanged(Status s)
 {
     if (s != Status::Connected)
-        storeOrigins_.clear(); // stores in flight are dropped with the connection
+        flashOrigins_.clear(); // flash ops in flight are dropped with the connection
     broadcast(statusMessage());
 }
 void BridgeServer::synced() { broadcast(statusMessage()); }
@@ -546,18 +751,29 @@ void BridgeServer::midiLearned(const MidiLearn& l)
 
 void BridgeServer::error(u8 code) { broadcast(eventMessage(EventKind::Error, kSlotSynth, code)); }
 
+void BridgeServer::opFailed(const std::string& reason)
+{
+    if (origin_ != 0) {
+        for (auto& c : clients_)
+            if (c->id == origin_ && c->hello && !c->dead)
+                sendOpFailed(*c, originOp_, reason);
+        return;
+    }
+    broadcast(Writer(MessageType::OpFailed).u8(static_cast<u8>(originOp_)).string(reason).finish());
+}
+
 void BridgeServer::flashResult(const FlashResult& r)
 {
     const Molecule m = r;
-    if (storeOrigins_.empty()) {
+    if (flashOrigins_.empty()) {
         broadcast(eventMessage(EventKind::FlashResult, kSlotSynth, 0, &m));
         return;
     }
-    const auto id = storeOrigins_.front();
-    storeOrigins_.pop_front();
+    const auto origin = flashOrigins_.front();
+    flashOrigins_.pop_front();
     for (auto& c : clients_)
-        if (c->id == id && c->hello)
-            send(*c, eventMessage(EventKind::FlashResult, kSlotSynth, 0, &m));
+        if (c->id == origin.clientId && c->hello && !c->dead)
+            send(*c, eventMessage(EventKind::FlashResult, kSlotSynth, static_cast<u8>(origin.op), &m));
 }
 
 } // namespace g2::bridge

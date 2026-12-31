@@ -1,4 +1,5 @@
 #include "g2/bridge/socket.hpp"
+#include "g2/bridge/wire.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -48,8 +49,20 @@ void removeFile(const std::string& path) { ::unlink(path.c_str()); }
 Native native(SocketHandle h) { return static_cast<Native>(h); }
 SocketHandle handleOf(Native s) { return s == kInvalidNative ? kNoSocket : static_cast<SocketHandle>(s); }
 
+void setCloseOnExec(Native s)
+{
+#ifdef _WIN32
+    SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
+#else
+    const int flags = fcntl(s, F_GETFD, 0);
+    if (flags >= 0)
+        fcntl(s, F_SETFD, flags | FD_CLOEXEC);
+#endif
+}
+
 bool setNonBlocking(Native s)
 {
+    setCloseOnExec(s);
 #ifdef _WIN32
     u_long on = 1;
     return ioctlsocket(s, FIONBIO, &on) == 0;
@@ -62,6 +75,16 @@ bool setNonBlocking(Native s)
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); // macOS: no SIGPIPE on a closed peer
 #endif
     return true;
+#endif
+}
+
+bool connectInProgress()
+{
+#ifdef _WIN32
+    const int err = WSAGetLastError();
+    return err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
+#else
+    return errno == EINPROGRESS || errno == EWOULDBLOCK;
 #endif
 }
 
@@ -85,7 +108,10 @@ Native openStream()
 {
     if (!initSockets())
         return kInvalidNative;
-    return ::socket(AF_UNIX, SOCK_STREAM, 0);
+    const Native s = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s != kInvalidNative)
+        setCloseOnExec(s);
+    return s;
 }
 
 } // namespace
@@ -98,13 +124,13 @@ bool parseTcpEndpoint(const std::string& spec, std::string& host, std::uint16_t&
     std::string p;
     const auto colon = spec.rfind(':');
     if (colon == std::string::npos) {
-        h = "0.0.0.0";
+        h = "127.0.0.1";
         p = spec;
     } else {
         h = spec.substr(0, colon);
         p = spec.substr(colon + 1);
         if (h.empty())
-            h = "0.0.0.0";
+            h = "127.0.0.1";
     }
     if (p.empty())
         return false;
@@ -115,6 +141,47 @@ bool parseTcpEndpoint(const std::string& spec, std::string& host, std::uint16_t&
     host = h;
     port = static_cast<std::uint16_t>(val);
     return true;
+}
+
+bool isIpLiteral(const std::string& host)
+{
+    if (host.empty())
+        return false;
+    in_addr v4{};
+    if (::inet_pton(AF_INET, host.c_str(), &v4) == 1)
+        return true;
+    in6_addr v6{};
+    return ::inet_pton(AF_INET6, host.c_str(), &v6) == 1;
+}
+
+bool resolveHostToIp(const std::string& host, std::string& outIp)
+{
+    if (host.empty() || !initSockets())
+        return false;
+    if (isIpLiteral(host)) {
+        outIp = host;
+        return true;
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (::getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res)
+        return false;
+    bool ok = false;
+    for (addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+        if (rp->ai_family == AF_INET) {
+            char buf[INET_ADDRSTRLEN]{};
+            const auto* sin = reinterpret_cast<const sockaddr_in*>(rp->ai_addr);
+            if (::inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof buf) != nullptr) {
+                outIp = buf;
+                ok = true;
+                break;
+            }
+        }
+    }
+    ::freeaddrinfo(res);
+    return ok;
 }
 
 bool initSockets()
@@ -132,13 +199,14 @@ bool initSockets()
 
 std::string defaultSocketPath()
 {
+    const std::string ver = "v" + std::to_string(kProtocolVersion);
 #ifdef _WIN32
     char temp[MAX_PATH + 1] = {};
     const DWORD n = GetTempPathA(MAX_PATH, temp);
     std::string dir = n > 0 && n <= MAX_PATH ? std::string(temp, n) : std::string("C:\\Windows\\Temp\\");
     if (!dir.empty() && dir.back() != '\\')
         dir += '\\';
-    return dir + "g2bridge.sock";
+    return dir + "g2bridge-" + ver + ".sock";
 #else
     std::string dir;
 #ifdef __linux__
@@ -152,7 +220,7 @@ std::string defaultSocketPath()
         dir = "/tmp";
     if (dir.back() != '/')
         dir += '/';
-    return dir + "g2bridge-" + std::to_string(static_cast<unsigned long>(getuid())) + ".sock";
+    return dir + "g2bridge-" + ver + "-" + std::to_string(static_cast<unsigned long>(getuid())) + ".sock";
 #endif
 }
 
@@ -247,7 +315,8 @@ Socket Socket::listenTcp(const std::string& host, std::uint16_t port, std::strin
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
     const std::string portStr = std::to_string(port);
-    const char* node = (host.empty() || host == "0.0.0.0") ? nullptr : host.c_str();
+    const std::string bindHost = host.empty() ? std::string("127.0.0.1") : host;
+    const char* node = (bindHost == "0.0.0.0") ? nullptr : bindHost.c_str();
     addrinfo* res = nullptr;
     if (::getaddrinfo(node, portStr.c_str(), &hints, &res) != 0 || !res)
         return fail("invalid TCP bind address");
@@ -257,8 +326,13 @@ Socket Socket::listenTcp(const std::string& host, std::uint16_t port, std::strin
         s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
         if (s == kInvalidNative)
             continue;
+        setCloseOnExec(s);
         int one = 1;
+#ifdef _WIN32
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof one);
+#else
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof one);
+#endif
         if (::bind(s, rp->ai_addr, static_cast<AddressLength>(rp->ai_addrlen)) == 0)
             break;
         closeNative(s);
@@ -302,6 +376,7 @@ Socket Socket::connectTcp(const std::string& host, std::uint16_t port)
         s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
         if (s == kInvalidNative)
             continue;
+        setCloseOnExec(s);
         if (::connect(s, rp->ai_addr, static_cast<AddressLength>(rp->ai_addrlen)) == 0)
             break;
         closeNative(s);
@@ -319,6 +394,105 @@ Socket Socket::connectTcp(const std::string& host, std::uint16_t port)
     Socket out(handleOf(s));
     out.isTcp_ = true;
     return out;
+}
+
+Socket Socket::beginConnectTcpIp(const std::string& ip, std::uint16_t port, ConnectState* initialState)
+{
+    auto setState = [&](ConnectState st) {
+        if (initialState)
+            *initialState = st;
+    };
+    setState(ConnectState::Failed);
+    if (ip.empty() || port == 0 || !initSockets())
+        return {};
+
+    sockaddr_storage ss{};
+    AddressLength addrLen = 0;
+    int family = AF_UNSPEC;
+
+    in_addr v4{};
+    in6_addr v6{};
+    if (::inet_pton(AF_INET, ip.c_str(), &v4) == 1) {
+        auto* sin = reinterpret_cast<sockaddr_in*>(&ss);
+        sin->sin_family = AF_INET;
+        sin->sin_port = htons(port);
+        sin->sin_addr = v4;
+        family = AF_INET;
+        addrLen = static_cast<AddressLength>(sizeof(sockaddr_in));
+    } else if (::inet_pton(AF_INET6, ip.c_str(), &v6) == 1) {
+        auto* sin6 = reinterpret_cast<sockaddr_in6*>(&ss);
+        sin6->sin6_family = AF_INET6;
+        sin6->sin6_port = htons(port);
+        sin6->sin6_addr = v6;
+        family = AF_INET6;
+        addrLen = static_cast<AddressLength>(sizeof(sockaddr_in6));
+    } else {
+        return {};
+    }
+
+    const Native s = ::socket(family, SOCK_STREAM, 0);
+    if (s == kInvalidNative)
+        return {};
+    setTcpNoDelay(s);
+    if (!setNonBlocking(s)) {
+        closeNative(s);
+        return {};
+    }
+
+    const int rc = ::connect(s, reinterpret_cast<const sockaddr*>(&ss), addrLen);
+    if (rc == 0) {
+        setState(ConnectState::Connected);
+    } else if (connectInProgress()) {
+        setState(ConnectState::InProgress);
+    } else {
+        closeNative(s);
+        return {};
+    }
+
+    Socket out(handleOf(s));
+    out.isTcp_ = true;
+    return out;
+}
+
+ConnectState Socket::pollConnect()
+{
+    if (!valid())
+        return ConnectState::Failed;
+#ifdef _WIN32
+    WSAPOLLFD pfd{native(handle_), POLLWRNORM, 0};
+    const int rc = WSAPoll(&pfd, 1, 0);
+    if (rc == 0)
+        return ConnectState::InProgress;
+    if (rc < 0 || (pfd.revents & POLLNVAL) != 0) {
+        close();
+        return ConnectState::Failed;
+    }
+    int err = 0;
+    int len = sizeof err;
+    if (::getsockopt(native(handle_), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len) != 0 || err != 0
+        || (pfd.revents & POLLERR) != 0) {
+        close();
+        return ConnectState::Failed;
+    }
+    return ConnectState::Connected;
+#else
+    pollfd pfd{native(handle_), POLLOUT, 0};
+    const int rc = ::poll(&pfd, 1, 0);
+    if (rc == 0)
+        return ConnectState::InProgress;
+    if (rc < 0 || (pfd.revents & POLLNVAL) != 0) {
+        close();
+        return ConnectState::Failed;
+    }
+    int err = 0;
+    socklen_t len = sizeof err;
+    if (::getsockopt(native(handle_), SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0
+        || (pfd.revents & POLLERR) != 0) {
+        close();
+        return ConnectState::Failed;
+    }
+    return ConnectState::Connected;
+#endif
 }
 
 Socket Socket::accept()

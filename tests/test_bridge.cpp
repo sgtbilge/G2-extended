@@ -35,6 +35,7 @@ struct Recorder : SynthLink::Listener {
     int params = 0, slots = 0, variations = 0, edits = 0, syncs = 0, statuses = 0, synthChanges = 0;
     std::optional<ParamChange> lastParam;
     std::vector<FlashResult> flashResults;
+    std::vector<std::string> opFailures;
     void paramChanged(int, const ParamChange& p) override
     {
         ++params;
@@ -47,6 +48,7 @@ struct Recorder : SynthLink::Listener {
     void statusChanged(Status) override { ++statuses; }
     void synthChanged() override { ++synthChanges; }
     void flashResult(const FlashResult& r) override { flashResults.push_back(r); }
+    void opFailed(const std::string& reason) override { opFailures.push_back(reason); }
 };
 
 struct Bridge {
@@ -417,18 +419,22 @@ TEST_CASE("bridge: an editor starts the bridge executable on demand")
 }
 #endif
 
-TEST_CASE("bridge tcp: parseTcpEndpoint parses host and port variants")
+TEST_CASE("bridge tcp: parseTcpEndpoint parses host and port variants with loopback default")
 {
     std::string host;
     std::uint16_t port = 0;
 
     CHECK(parseTcpEndpoint("17620", host, port));
-    CHECK(host == "0.0.0.0");
+    CHECK(host == "127.0.0.1");
     CHECK(port == 17620);
 
     CHECK(parseTcpEndpoint(":17621", host, port));
-    CHECK(host == "0.0.0.0");
+    CHECK(host == "127.0.0.1");
     CHECK(port == 17621);
+
+    CHECK(parseTcpEndpoint("0.0.0.0:17620", host, port));
+    CHECK(host == "0.0.0.0");
+    CHECK(port == 17620);
 
     CHECK(parseTcpEndpoint("127.0.0.1:17622", host, port));
     CHECK(host == "127.0.0.1");
@@ -438,6 +444,9 @@ TEST_CASE("bridge tcp: parseTcpEndpoint parses host and port variants")
     CHECK_FALSE(parseTcpEndpoint("127.0.0.1:", host, port));
     CHECK_FALSE(parseTcpEndpoint("127.0.0.1:99999", host, port));
     CHECK_FALSE(parseTcpEndpoint("127.0.0.1:abc", host, port));
+
+    // Default socket path embeds the protocol version so old/new bridges do not collide (X-35).
+    CHECK(defaultSocketPath().find("v" + std::to_string(kProtocolVersion)) != std::string::npos);
 }
 
 TEST_CASE("bridge tcp: remote TCP tablet client and local Unix editor stay in sync")
@@ -453,6 +462,7 @@ TEST_CASE("bridge tcp: remote TCP tablet client and local Unix editor stay in sy
     REQUIRE(server.start());
     const std::uint16_t port = server.tcpPort();
     REQUIRE(port != 0);
+    REQUIRE(server.authToken().size() == 6); // auto-generated 6-digit pairing PIN
 
     BridgeLink::Options unixOpts;
     unixOpts.socketPath = sockPath;
@@ -463,6 +473,7 @@ TEST_CASE("bridge tcp: remote TCP tablet client and local Unix editor stay in sy
     tcpOpts.socketPath.clear();
     tcpOpts.tcpHost = "127.0.0.1";
     tcpOpts.tcpPort = port;
+    tcpOpts.authToken = server.authToken();
     tcpOpts.reconnectMs = 20;
     BridgeLink tcpClient(tcpOpts);
 
@@ -528,6 +539,7 @@ TEST_CASE("bridge tcp: persisted emulator wheel positions sync to tablet and rem
     tcpOpts.socketPath.clear();
     tcpOpts.tcpHost = "127.0.0.1";
     tcpOpts.tcpPort = server.tcpPort();
+    tcpOpts.authToken = server.authToken();
     tcpOpts.reconnectMs = 20;
     BridgeLink tablet(tcpOpts);
 
@@ -574,4 +586,383 @@ TEST_CASE("bridge tcp: persisted emulator wheel positions sync to tablet and rem
     CHECK(lastCtrl == PanelAnalogControl::PitchStick);
     CHECK(std::abs(lastVal - 0.90f) < 0.001f);
     CHECK(std::abs(tablet.panelWheels().pitchStick - 0.90f) < 0.001f);
+}
+
+TEST_CASE("bridge safety: buffered command before immediate close is still processed (X-15)")
+{
+    Bridge bridge;
+    auto observer = bridge.link();
+    REQUIRE(bridge.run({observer.get()}, [&] { return observer->synced(); }));
+
+    Socket fast = Socket::connect(bridge.path);
+    REQUIRE(fast.valid());
+    Writer hello(MessageType::Hello);
+    for (const char c : {'G', '2', 'B', 'R'})
+        hello.u8(static_cast<u8>(c));
+    hello.u16(kProtocolVersion);
+    const auto hBytes = hello.finish();
+    const auto varBytes = Writer(MessageType::Op).u8(static_cast<u8>(Op::SelectVariation)).u8(0).u8(6).finish();
+    std::vector<u8> burst;
+    burst.insert(burst.end(), hBytes.begin(), hBytes.end());
+    burst.insert(burst.end(), varBytes.begin(), varBytes.end());
+    REQUIRE(fast.write(burst) == static_cast<long>(burst.size()));
+    fast.close(); // peer closes immediately after sending
+
+    REQUIRE(bridge.run({observer.get()}, [&] {
+        return bridge.emulator().state().slots[0].patch.header.activeVariation == 6;
+    }));
+}
+
+TEST_CASE("bridge safety: disconnecting client releases its held notes and recentres pitch stick (X-16)")
+{
+    Bridge bridge;
+    float lastPitch = 0.5f;
+    bridge.server.setPanelAnalogHandler([&](PanelAnalogControl ctrl, float val) {
+        if (ctrl == PanelAnalogControl::PitchStick)
+            lastPitch = val;
+    });
+    auto player = bridge.link();
+    auto watcher = bridge.link();
+    REQUIRE(bridge.run({player.get(), watcher.get()}, [&] { return player->synced() && watcher->synced(); }));
+
+    player->playNote(60, true);
+    player->setPanelAnalog(PanelAnalogControl::PitchStick, 0.95f);
+    REQUIRE(bridge.run({player.get(), watcher.get()}, [&] { return std::abs(lastPitch - 0.95f) < 0.01f; }));
+    const auto framesBeforeDisconnect = bridge.emulator().received().size();
+
+    player.reset(); // abrupt disconnect while holding note 60 and bending pitch stick
+    bridge.settle({watcher.get()}, 80);
+
+    bool sawNoteOff = false;
+    for (std::size_t i = framesBeforeDisconnect; i < bridge.emulator().received().size(); ++i) {
+        const auto& f = bridge.emulator().received()[i];
+        const auto mols = decode(f.molecules);
+        for (const auto& m : mols)
+            if (const auto* pn = std::get_if<PlayNote>(&m); pn && pn->note == 60 && pn->off)
+                sawNoteOff = true;
+    }
+    CHECK(sawNoteOff);
+    CHECK(std::abs(lastPitch - 0.5f) < 0.01f);
+}
+
+TEST_CASE("bridge safety: unknown PanelAnalogControl byte is ignored (X-43)")
+{
+    Bridge bridge;
+    int calls = 0;
+    bridge.server.setPanelAnalogHandler([&](PanelAnalogControl, float) { ++calls; });
+    auto good = bridge.link();
+    REQUIRE(bridge.run({good.get()}, [&] { return good->synced(); }));
+
+    Socket s = Socket::connect(bridge.path);
+    REQUIRE(s.valid());
+    Writer hello(MessageType::Hello);
+    for (const char c : {'G', '2', 'B', 'R'})
+        hello.u8(static_cast<u8>(c));
+    s.write(hello.u16(kProtocolVersion).finish());
+    s.write(Writer(MessageType::Op).u8(static_cast<u8>(Op::SetPanelAnalog)).u8(99).u16(32768).finish());
+    bridge.settle({good.get()}, 80);
+    CHECK(calls == 0);
+}
+
+TEST_CASE("bridge safety: invalid store and delete do not misroute another editor's FlashResult (X-21)")
+{
+    Bridge bridge;
+    auto a = bridge.link();
+    auto b = bridge.link();
+    Recorder ra, rb;
+    a->setListener(&ra);
+    b->setListener(&rb);
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] { return a->synced() && b->synced(); }));
+
+    // A sends an out-of-range store (Client ignores it: no FlashResult produced).
+    a->storeToFlash(99, 0, 0);
+    // B stores validly to (0, 0) and should be the editor that gets the result.
+    b->storeToFlash(0, 0, 0);
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] { return !ra.flashResults.empty() || !rb.flashResults.empty(); }));
+    bridge.settle({a.get(), b.get()}, 60);
+    CHECK(ra.flashResults.empty());
+    CHECK(rb.flashResults.size() == 1);
+}
+
+TEST_CASE("bridge security: TCP requires pairing PIN and blocks destructive flash/settings writes by default (X-01)")
+{
+    BridgeServer::Options defaults;
+    CHECK(defaults.tcpHost == "127.0.0.1");
+    CHECK(defaults.requireTcpAuth);
+    CHECK_FALSE(defaults.allowTcpDestructiveOps);
+
+    BridgeServer::Options so;
+    so.socketPath.clear();
+    so.tcpListen = true;
+    so.tcpHost = "127.0.0.1";
+    so.tcpPort = 0;
+    so.authToken = "654321";
+    so.adminToken = "local-admin-secret";
+    BridgeServer server(LocalLink::virtualG2(), so);
+    REQUIRE(server.start());
+    const auto port = server.tcpPort();
+
+    // 1. Missing token is refused with AuthFailed.
+    BridgeLink::Options noPinOpts;
+    noPinOpts.socketPath.clear();
+    noPinOpts.tcpHost = "127.0.0.1";
+    noPinOpts.tcpPort = port;
+    noPinOpts.reconnectMs = 20;
+    BridgeLink noPin(noPinOpts);
+    Recorder rNoPin;
+    noPin.setListener(&rNoPin);
+    for (int i = 0; i < 2000 && noPin.linkState() != BridgeLink::LinkState::AuthFailed; ++i) {
+        server.pump(0);
+        noPin.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(noPin.linkState() == BridgeLink::LinkState::AuthFailed);
+    CHECK_FALSE(noPin.attached());
+    CHECK_FALSE(rNoPin.opFailures.empty());
+
+    // 2. Wrong token is refused with AuthFailed.
+    BridgeLink::Options wrongPinOpts = noPinOpts;
+    wrongPinOpts.authToken = "000000";
+    BridgeLink wrongPin(wrongPinOpts);
+    for (int i = 0; i < 2000 && wrongPin.linkState() != BridgeLink::LinkState::AuthFailed; ++i) {
+        server.pump(0);
+        wrongPin.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(wrongPin.linkState() == BridgeLink::LinkState::AuthFailed);
+
+    // 3. Valid PIN connects, can edit params/variations, but destructive ops are refused with OpFailed.
+    BridgeLink::Options tabletOpts = noPinOpts;
+    tabletOpts.authToken = "654321";
+    BridgeLink tablet(tabletOpts);
+    Recorder rTablet;
+    tablet.setListener(&rTablet);
+    for (int i = 0; i < 4000 && !tablet.synced(); ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(tablet.synced());
+    auto s = tablet.state().settings;
+    s.name = "Hacked";
+    s.memoryProtect = false;
+    tablet.setSynthSettings(s);
+    tablet.storeToFlash(0, 0, 0);
+    tablet.deleteFromFlash(0, 0, 0);
+    tablet.deleteFlashBank(0, 0);
+    for (int i = 0; i < 2000 && rTablet.opFailures.size() < 4; ++i) {
+        server.pump(0);
+        tablet.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(rTablet.opFailures.size() == 4);
+    CHECK(server.link().emulator()->state().settings.name != "Hacked");
+    CHECK(server.link().emulator()->flash()[0].empty());
+
+    // 4. Admin token retains full write access (used by desktop's own loopback link).
+    BridgeLink::Options adminOpts = noPinOpts;
+    adminOpts.authToken = "local-admin-secret";
+    BridgeLink admin(adminOpts);
+    Recorder rAdmin;
+    admin.setListener(&rAdmin);
+    for (int i = 0; i < 4000 && !admin.synced(); ++i) {
+        server.pump(0);
+        admin.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(admin.synced());
+    admin.storeToFlash(0, 0, 0);
+    for (int i = 0; i < 2000 && rAdmin.flashResults.empty(); ++i) {
+        server.pump(0);
+        admin.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(rAdmin.flashResults.size() == 1);
+    CHECK(server.link().emulator()->flash()[0].count({0, 0}) == 1);
+}
+
+TEST_CASE("bridge safety: oversized Op::Edit and oversized patch fail that request only (X-02)")
+{
+    Bridge bridge;
+    auto good = bridge.link();
+    auto bad = bridge.link();
+    Recorder rBad;
+    bad->setListener(&rBad);
+    REQUIRE(bridge.run({good.get(), bad.get()}, [&] { return good->synced() && bad->synced(); }));
+
+    // 1. Oversized Raw molecule (>64 KB) sent through Op::Edit.
+    Raw bigMol{0x7F, std::vector<u8>(70'000, 0xBB)};
+    bad->edit(0, {bigMol});
+    REQUIRE(bridge.run({good.get(), bad.get()}, [&] { return !rBad.opFailures.empty(); }));
+    CHECK(good->connected());
+
+    // 2. Oversized Op::Edit body exceeding kMaxEditBody (sent directly over socket).
+    Socket raw = Socket::connect(bridge.path);
+    REQUIRE(raw.valid());
+    Writer hello(MessageType::Hello);
+    for (const char c : {'G', '2', 'B', 'R'})
+        hello.u8(static_cast<u8>(c));
+    raw.write(hello.u16(kProtocolVersion).string("").finish());
+    std::vector<u8> hugeEdit(kMaxEditBody + 1024, 0x7F);
+    raw.write(Writer(MessageType::Op).u8(static_cast<u8>(Op::Edit)).u8(0).bytes(hugeEdit).finish());
+    bridge.settle({good.get(), bad.get()}, 80);
+
+    // 3. Oversized patch (>64 KB textpad) fails that request only; server keeps serving.
+    Patch hugePatch = Patch::makeDefault();
+    hugePatch.notes.assign(70'000, 'z');
+    const auto failCount = rBad.opFailures.size();
+    bad->sendPatch(0, hugePatch, "Huge");
+    REQUIRE(bridge.run({good.get(), bad.get()}, [&] { return rBad.opFailures.size() > failCount; }));
+
+    good->selectVariation(0, 4);
+    REQUIRE(bridge.run({good.get(), bad.get()}, [&] {
+        return bridge.emulator().state().slots[0].patch.header.activeVariation == 4;
+    }));
+}
+
+TEST_CASE("bridge lifecycle: silent client times out on manual clock, pre-Hello size limit and maxClients cap (X-04)")
+{
+    ManualClock clock;
+    BridgeServer::Options so;
+    so.socketPath = testSocketPath();
+    so.clock = &clock;
+    so.pingIntervalMs = 5000;
+    so.clientTimeoutMs = 15000;
+    so.maxClients = 2;
+    BridgeServer server(LocalLink::virtualG2(), so);
+    REQUIRE(server.start());
+
+    // Active client answers Ping -> stays alive past clientTimeoutMs.
+    BridgeLink::Options lo;
+    lo.socketPath = so.socketPath;
+    lo.clock = &clock;
+    lo.reconnectMs = 20;
+    BridgeLink active(lo);
+    for (int i = 0; i < 4000 && !active.synced(); ++i) {
+        server.pump(0);
+        active.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(active.synced());
+
+    // Silent client says Hello then never responds to Ping.
+    Socket silent = Socket::connect(so.socketPath);
+    REQUIRE(silent.valid());
+    Writer hello(MessageType::Hello);
+    for (const char c : {'G', '2', 'B', 'R'})
+        hello.u8(static_cast<u8>(c));
+    silent.write(hello.u16(kProtocolVersion).string("").finish());
+    for (int i = 0; i < 100 && server.clientCount() < 2; ++i) {
+        server.pump(0);
+        active.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(server.clientCount() == 2);
+
+    // A 3rd client hits maxClients and gets refused with ServerFull.
+    BridgeLink third(lo);
+    for (int i = 0; i < 2000 && third.linkState() != BridgeLink::LinkState::ServerFull; ++i) {
+        server.pump(0);
+        active.tick();
+        third.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(third.linkState() == BridgeLink::LinkState::ServerFull);
+
+    // Advance manual clock past pingIntervalMs (active responds Pong, silent does not).
+    clock.advance(6000);
+    for (int i = 0; i < 40; ++i) {
+        server.pump(0);
+        active.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(server.clientCount() == 2);
+
+    // Advance past clientTimeoutMs: silent client is dropped while active stays connected!
+    clock.advance(12000);
+    for (int i = 0; i < 40; ++i) {
+        server.pump(0);
+        active.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(server.clientCount() == 1);
+    CHECK(active.connected());
+
+    // Pre-Hello client sending > kMaxPreHelloMessage is dropped immediately.
+    Socket abuser = Socket::connect(so.socketPath);
+    REQUIRE(abuser.valid());
+    std::vector<u8> preHelloBig(4 + kMaxPreHelloMessage + 64, 0x41);
+    const std::uint32_t bigLen = kMaxPreHelloMessage + 64;
+    for (int b = 0; b < 4; ++b)
+        preHelloBig[static_cast<std::size_t>(b)] = static_cast<u8>(bigLen >> (8 * b));
+    abuser.write(preHelloBig);
+    for (int i = 0; i < 60; ++i) {
+        server.pump(0);
+        active.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(server.clientCount() == 1);
+}
+
+TEST_CASE("bridge tcp: non-blocking connect returns immediately and times out on manual clock (T-03)")
+{
+    ManualClock clock;
+    BridgeLink::Options opts;
+    opts.socketPath.clear();
+    opts.tcpHost = "192.0.2.1"; // RFC 5737 TEST-NET-1 (unroutable)
+    opts.tcpPort = 17620;
+    opts.connectTimeoutMs = 2000;
+    opts.reconnectMs = 500;
+    opts.clock = &clock;
+
+    BridgeLink link(opts);
+    const auto t0 = std::chrono::steady_clock::now();
+    link.tick();
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    // Must not block on OS TCP connect timeout (which is 30-75 s).
+    CHECK(elapsedMs < 200);
+    // On hosts without a default route, connect() may fail immediately with ENETUNREACH;
+    // on hosts with a route, it enters LinkState::Connecting until our manual clock expires.
+    if (link.linkState() == BridgeLink::LinkState::Connecting) {
+        clock.advance(1000);
+        link.tick();
+        CHECK(link.linkState() == BridgeLink::LinkState::Connecting);
+        clock.advance(1500);
+        link.tick();
+        CHECK(link.linkState() == BridgeLink::LinkState::Disconnected);
+        CHECK_FALSE(link.lastFailure().empty());
+    }
+}
+
+TEST_CASE("bridge safety: incompatible protocol version reports VersionMismatch and clear status (X-35)")
+{
+    const auto path = testSocketPath();
+    Socket fakeServer = Socket::listen(path);
+    REQUIRE(fakeServer.valid());
+
+    BridgeLink::Options opts;
+    opts.socketPath = path;
+    opts.reconnectMs = 20;
+    BridgeLink link(opts);
+    Recorder r;
+    link.setListener(&r);
+
+    Socket peer;
+    for (int i = 0; i < 500 && !peer.valid(); ++i) {
+        link.tick();
+        peer = fakeServer.accept();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    REQUIRE(peer.valid());
+    // Reply with an older protocol version (2) and clientId 0.
+    const auto refuse = Writer(MessageType::Welcome).u16(2).u32(0).u8(static_cast<u8>(RefuseReason::VersionMismatch)).finish();
+    peer.write(refuse);
+    for (int i = 0; i < 500 && link.linkState() != BridgeLink::LinkState::Incompatible; ++i) {
+        link.tick();
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+    }
+    CHECK(link.linkState() == BridgeLink::LinkState::Incompatible);
+    CHECK(link.status() == Status::VersionMismatch);
+    CHECK(link.statusLine().find("Incompatible") != std::string::npos);
 }

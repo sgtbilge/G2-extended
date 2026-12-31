@@ -32,8 +32,8 @@ extern "C" void onSignal(int) { stopRequested = true; }
 void usage()
 {
     std::fprintf(stderr, "usage: g2bridge [--emulator] [--stay] [--socket PATH | --no-unix] "
-                         "[--listen [HOST:]PORT] [--idle-exit MS] [--log PATH | --no-log] "
-                         "[--log-full] [--verbose]\n");
+                         "[--listen [HOST:]PORT] [--pin TOKEN | --no-auth] [--allow-remote-write] "
+                         "[--idle-exit MS] [--log PATH | --no-log] [--log-full] [--verbose]\n");
 }
 
 } // namespace
@@ -64,9 +64,16 @@ int main(int argc, char** argv)
                     return 2;
                 }
             } else {
-                options.tcpHost = "0.0.0.0";
+                options.tcpHost = "127.0.0.1";
                 options.tcpPort = bridge::kDefaultTcpPort;
             }
+        } else if (a == "--pin" && i + 1 < argc) {
+            options.authToken = argv[++i];
+            options.requireTcpAuth = true;
+        } else if (a == "--no-auth") {
+            options.requireTcpAuth = false;
+        } else if (a == "--allow-remote-write") {
+            options.allowTcpDestructiveOps = true;
         } else if (a == "--idle-exit" && i + 1 < argc)
             options.idleExitMs = std::atoi(argv[++i]);
         else if (a == "--log" && i + 1 < argc)
@@ -118,6 +125,13 @@ int main(int argc, char** argv)
     }
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
+    if (options.tcpListen) {
+        if (options.requireTcpAuth)
+            std::fprintf(stderr, "g2bridge: TCP pairing PIN: %s (remote flash/settings writes: %s)\n",
+                         server.authToken().c_str(), options.allowTcpDestructiveOps ? "ENABLED" : "disabled");
+        else
+            std::fprintf(stderr, "g2bridge: WARNING: TCP authentication disabled (--no-auth)\n");
+    }
     if (verbose) {
         if (!options.socketPath.empty())
             std::fprintf(stderr, "g2bridge: listening on %s%s\n", options.socketPath.c_str(), emulator ? " (virtual G2)" : "");

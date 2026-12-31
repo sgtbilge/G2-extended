@@ -133,7 +133,27 @@ void MessageBuffer::append(std::span<const std::uint8_t> data)
         data_.erase(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(pos_));
         pos_ = 0;
     }
+    const std::size_t pending = data_.size() - pos_;
+    const std::size_t limit = static_cast<std::size_t>(maxMessage_) + 4;
+    // Reject streams that buffer past the current message limit before finishing a frame
+    // (protects pre-Hello connections from unbounded buffering).
+    if (data.size() > limit || pending > limit - data.size()) {
+        // Only reject once a full 4-byte header says it exceeds maxMessage_, or pending alone
+        // would exceed 2x the limit (e.g. multiple small messages already in flight are fine
+        // once Hello raises maxMessage_).
+        if (pending + data.size() > limit * 2) {
+            corrupt_ = true;
+            return;
+        }
+    }
     data_.insert(data_.end(), data.begin(), data.end());
+    if (data_.size() - pos_ >= 4) {
+        std::uint32_t n = 0;
+        for (int i = 0; i < 4; ++i)
+            n |= static_cast<std::uint32_t>(data_[pos_ + static_cast<std::size_t>(i)]) << (8 * i);
+        if (n == 0 || n > maxMessage_)
+            corrupt_ = true;
+    }
 }
 
 std::optional<MessageBuffer::Message> MessageBuffer::next()
@@ -143,7 +163,7 @@ std::optional<MessageBuffer::Message> MessageBuffer::next()
     std::uint32_t n = 0;
     for (int i = 0; i < 4; ++i)
         n |= static_cast<std::uint32_t>(data_[pos_ + static_cast<std::size_t>(i)]) << (8 * i);
-    if (n == 0 || n > kMaxMessage) {
+    if (n == 0 || n > maxMessage_) {
         corrupt_ = true;
         return std::nullopt;
     }

@@ -8,15 +8,18 @@
 // incompatible format changes kProtocolVersion.
 //
 //   editor -> bridge
-//     Hello     "G2BR" u16 version
+//     Hello     "G2BR" u16 version, [string authToken]
 //     Op        u8 op, then the call's arguments (see Op)
+//     Pong      (no payload; answers Ping)
 //   bridge -> editor
-//     Welcome   u16 version, u32 client id
+//     Welcome   u16 version, u32 client id, [u8 RefuseReason]
 //     Status    u8 status, u8 synced, string status line
 //     Synth     the synth-level state (snapshot; replaces everything but the slots)
 //     Slot      u8 slot, then one slot's state (snapshot)
 //     Applied   u8 target, molecule: applied to the bridge's mirror (apply it too)
 //     Event     u8 kind, u8 slot, u8 value, bytes molecule: a listener callback
+//     Ping      (no payload; keepalive probe)
+//     OpFailed  u8 op, string reason: why a request was refused or could not be encoded
 //
 // After Hello, the bridge sends Welcome, a full snapshot (Synth, then Slot for
 // A..D) and Status. Afterwards every change to its mirror arrives as Applied
@@ -38,12 +41,15 @@ namespace g2::bridge {
 
 using u8 = std::uint8_t;
 
-inline constexpr std::uint16_t kProtocolVersion = 2;
-inline constexpr std::uint32_t kMaxMessage = 64u << 20;
+inline constexpr std::uint16_t kProtocolVersion = 3;
+inline constexpr std::uint32_t kMaxMessage = 16u << 20;
+inline constexpr std::uint32_t kMaxPreHelloMessage = 4096u;
+inline constexpr std::uint32_t kMaxEditBody = 256u << 10;
 
 enum class MessageType : u8 {
     Hello = 0x01,
     Op = 0x02,
+    Pong = 0x03,
     Welcome = 0x81,
     Status = 0x82,
     Synth = 0x83,
@@ -51,6 +57,15 @@ enum class MessageType : u8 {
     Applied = 0x85,
     Event = 0x86,
     PanelAnalog = 0x87, // u8 valid, u16 modWheel, u16 globalWheel1, u16 globalWheel2, [u16 pitchStick] (0..65535 -> 0..1)
+    Ping = 0x88,
+    OpFailed = 0x89,    // u8 op, string reason
+};
+
+enum class RefuseReason : u8 {
+    None = 0,
+    VersionMismatch = 1,
+    AuthFailed = 2,
+    ServerFull = 3,
 };
 
 enum class PanelAnalogControl : u8 {
@@ -59,6 +74,11 @@ enum class PanelAnalogControl : u8 {
     GlobalWheel1 = 2, // 0..1 (non-sprung stone wheel, G2X)
     GlobalWheel2 = 3, // 0..1 (non-sprung stone wheel, G2X)
 };
+
+constexpr bool isValidPanelAnalogControl(u8 v)
+{
+    return v <= static_cast<u8>(PanelAnalogControl::GlobalWheel2);
+}
 
 struct PanelWheels {
     bool valid = false;
@@ -158,15 +178,19 @@ public:
         MessageType type;
         std::vector<std::uint8_t> payload;
     };
+    explicit MessageBuffer(std::uint32_t maxMessage = kMaxMessage) : maxMessage_(maxMessage) {}
+    void setMaxMessage(std::uint32_t maxMessage) { maxMessage_ = maxMessage; }
+    std::uint32_t maxMessage() const { return maxMessage_; }
     void append(std::span<const std::uint8_t> data);
     // The next complete message, or nullopt. Sets corrupt() (and returns
-    // nullopt from then on) for a length over kMaxMessage or zero.
+    // nullopt from then on) for a length over maxMessage() or zero.
     std::optional<Message> next();
     bool corrupt() const { return corrupt_; }
 
 private:
     std::vector<std::uint8_t> data_;
     std::size_t pos_ = 0;
+    std::uint32_t maxMessage_ = kMaxMessage;
     bool corrupt_ = false;
 };
 

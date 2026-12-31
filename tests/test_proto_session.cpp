@@ -25,6 +25,7 @@ struct Recorder : Client::Listener {
     std::vector<std::pair<int, u8>> variations;
     std::vector<int> leds;
     std::vector<u8> errors;
+    std::vector<std::string> opFailures;
     std::vector<MidiLearn> learned;
     std::vector<FlashResult> flashResults;
     int performanceChanges = 0;
@@ -38,6 +39,7 @@ struct Recorder : Client::Listener {
     void ledsChanged(int slot) override { leds.push_back(slot); }
     void midiLearned(const MidiLearn& m) override { learned.push_back(m); }
     void error(u8 code) override { errors.push_back(code); }
+    void opFailed(const std::string& reason) override { opFailures.push_back(reason); }
     void flashResult(const FlashResult& r) override { flashResults.push_back(r); }
 };
 
@@ -738,4 +740,31 @@ TEST_CASE("session: a performance loaded from flash is read again from the relea
     CHECK(ids.back() == "2C 7D");
     CHECK(std::count(ids.begin(), ids.end(), "2C 35") == 1);
     CHECK(std::count(ids.begin(), ids.end(), "2C 14") == 0);
+}
+
+TEST_CASE("session: an oversized molecule or patch fails that operation without throwing")
+{
+    Rig rig;
+    rig.plugIn();
+    REQUIRE(rig.client.synced());
+
+    // A >64 KB Raw molecule exceeds a single USB frame (X-02).
+    Raw oversized{0x7F, std::vector<u8>(70'000, 0xAA)};
+    REQUIRE_NOTHROW(rig.client.edit(0, {oversized}));
+    REQUIRE_NOTHROW(rig.run());
+    CHECK_FALSE(rig.events.opFailures.empty());
+    CHECK(rig.client.connected());
+
+    // A patch with a >65535-byte Textpad also exceeds the section length field.
+    g2::Patch big = g2::Patch::makeDefault();
+    big.notes.assign(70'000, 'x');
+    const auto failuresBefore = rig.events.opFailures.size();
+    REQUIRE_NOTHROW(rig.client.sendPatch(0, big, "TooBig"));
+    REQUIRE_NOTHROW(rig.run());
+    CHECK(rig.events.opFailures.size() > failuresBefore);
+
+    // Subsequent normal edits still reach the synth.
+    rig.client.selectVariation(0, 5);
+    rig.run();
+    CHECK(rig.emulator.state().slots[0].patch.header.activeVariation == 5);
 }

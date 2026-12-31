@@ -84,6 +84,8 @@ public:
         virtual void ledsChanged(int /*slot*/) {}
         virtual void midiLearned(const MidiLearn&) {}
         virtual void error(u8 /*exceptionCode*/) {}
+        // Local or bridge failure of a queued operation (e.g. oversized molecule, refused op).
+        virtual void opFailed(const std::string& /*reason*/) {}
         // The synth's answer to storeToFlash (result 2 = stored; flashResultText for what went wrong).
         virtual void flashResult(const FlashResult&) {}
     };
