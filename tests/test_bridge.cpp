@@ -973,3 +973,51 @@ TEST_CASE("bridge safety: incompatible protocol version reports VersionMismatch 
     CHECK(link.status() == Status::VersionMismatch);
     CHECK(link.statusLine().find("Incompatible") != std::string::npos);
 }
+
+TEST_CASE("bridge sync: per-category revisions stay separated from LEDs and synced() broadcasts full snapshot")
+{
+    Bridge bridge;
+    auto a = bridge.link();
+    auto b = bridge.link();
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] { return a->synced() && b->synced(); }));
+
+    // Initial full snapshot bumped synth, flash, and all 4 slot snapshot revisions on both clients.
+    CHECK(b->synthRevision() > 0);
+    CHECK(b->flashRevision() > 0);
+    for (int s = 0; s < kSlots; ++s)
+        CHECK(b->slotSnapshotRevision(s) > 0);
+
+    // Streaming LED blink packets bumps ledRevision ONLY — never synth/flash/slot revisions.
+    const auto synthBefore = b->synthRevision();
+    const auto flashBefore = b->flashRevision();
+    const auto slot0SnapBefore = b->slotSnapshotRevision(0);
+    const auto slot0MutBefore = b->slotMutationRevision(0);
+    const auto ledBefore = b->ledRevision();
+    std::array<u8, kLedsPerSlot> leds{};
+    leds[0] = 3;
+    bridge.emulator().sendLeds(0, leds);
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] { return b->ledRevision() > ledBefore; }));
+    CHECK(b->synthRevision() == synthBefore);
+    CHECK(b->flashRevision() == flashBefore);
+    CHECK(b->slotSnapshotRevision(0) == slot0SnapBefore);
+    CHECK(b->slotMutationRevision(0) == slot0MutBefore);
+
+    // Concurrent LED traffic alongside a remote patch upload + param edit still advances slot revisions cleanly.
+    Patch p = Patch::makeDefault();
+    const u8 osc = edit::addModule(p, Location::Va, 7, 0, 0);
+    a->sendPatch(1, p, "LiveSync");
+    leds[1] = 2;
+    bridge.emulator().sendLeds(1, leds);
+    const auto slot1SnapBefore = b->slotSnapshotRevision(1);
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] {
+        return b->slotSnapshotRevision(1) > slot1SnapBefore && b->state().slots[1].name == "LiveSync";
+    }));
+    CHECK(b->state().slots[1].patch.va.find(osc) != nullptr);
+
+    const auto slot1MutBefore = b->slotMutationRevision(1);
+    a->setParam(1, Location::Va, osc, 0, 77, 0);
+    leds[2] = 1;
+    bridge.emulator().sendLeds(1, leds);
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] { return b->slotMutationRevision(1) > slot1MutBefore; }));
+    CHECK(b->state().slots[1].patch.va.find(osc)->params[0][0] == 77);
+}

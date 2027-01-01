@@ -17,6 +17,7 @@
 #include "g2/bridge/wire.hpp"
 #include "g2/proto/link.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -74,6 +75,18 @@ public:
     std::string statusLine() const override;
     const proto::SynthState& state() const override { return state_; }
     std::uint64_t stateRevision() const override { return stateRevision_; }
+    std::uint64_t synthRevision() const { return synthRevision_; }
+    std::uint64_t flashRevision() const { return flashRevision_; }
+    std::uint64_t ledRevision() const { return ledRevision_; }
+    std::uint64_t panelAnalogRevision() const { return panelAnalogRevision_; }
+    std::uint64_t slotSnapshotRevision(int slot) const
+    {
+        return (slot >= 0 && slot < proto::kSlots) ? slotSnapshotRevision_[static_cast<std::size_t>(slot)] : 0;
+    }
+    std::uint64_t slotMutationRevision(int slot) const
+    {
+        return (slot >= 0 && slot < proto::kSlots) ? slotMutationRevision_[static_cast<std::size_t>(slot)] : 0;
+    }
 
     void restart() override;
     void resync() override;
@@ -148,6 +161,12 @@ private:
     std::string lastFailure_;
     proto::SynthState state_;
     std::uint64_t stateRevision_ = 0;
+    std::uint64_t synthRevision_ = 0;
+    std::uint64_t flashRevision_ = 0;
+    std::uint64_t ledRevision_ = 0;
+    std::uint64_t panelAnalogRevision_ = 0;
+    std::array<std::uint64_t, proto::kSlots> slotSnapshotRevision_{};
+    std::array<std::uint64_t, proto::kSlots> slotMutationRevision_{};
     PanelWheels panelWheels_;
 };
 

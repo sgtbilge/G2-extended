@@ -707,7 +707,13 @@ void BridgeServer::statusChanged(Status s)
         flashOrigins_.clear(); // flash ops in flight are dropped with the connection
     broadcast(statusMessage());
 }
-void BridgeServer::synced() { broadcast(statusMessage()); }
+void BridgeServer::synced()
+{
+    broadcastSnapshot();
+    broadcast(statusMessage());
+    if (panelWheels_.valid)
+        broadcast(panelAnalogMessage());
+}
 void BridgeServer::slotChanged(int slot) { broadcast(eventMessage(EventKind::SlotChanged, slot)); }
 void BridgeServer::synthChanged() { broadcast(eventMessage(EventKind::SynthChanged, kSlotSynth)); }
 void BridgeServer::performanceChanged() { broadcast(eventMessage(EventKind::PerformanceChanged, kSlotSynth)); }

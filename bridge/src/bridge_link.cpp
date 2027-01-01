@@ -333,17 +333,33 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
         return;
     }
     case MessageType::Synth:
-        applySynthSnapshot(state_, m.payload);
-        ++stateRevision_;
+        if (applySynthSnapshot(state_, m.payload)) {
+            ++synthRevision_;
+            ++flashRevision_;
+            ++stateRevision_;
+        }
         return;
-    case MessageType::Slot:
-        applySlotSnapshot(state_, m.payload);
-        ++stateRevision_;
+    case MessageType::Slot: {
+        const auto slot = m.payload.empty() ? u8{0xFF} : m.payload[0];
+        if (applySlotSnapshot(state_, m.payload)) {
+            if (slot < kSlots)
+                ++slotSnapshotRevision_[static_cast<std::size_t>(slot)];
+            ++stateRevision_;
+        }
         return;
+    }
     case MessageType::Applied: {
         const auto target = r.u8();
         if (const auto molecule = r.molecule()) {
             applyMirrored(state_, target, *molecule);
+            if (target < kSlots) {
+                if (std::holds_alternative<Blink>(*molecule))
+                    ++ledRevision_;
+                else
+                    ++slotMutationRevision_[static_cast<std::size_t>(target)];
+            } else {
+                ++synthRevision_;
+            }
             ++stateRevision_;
         }
         return;
@@ -365,6 +381,7 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
             panelWheels_.pitchStick = !r.failed()
                 ? std::clamp(static_cast<float>(pitchRaw) / 65535.0f, 0.0f, 1.0f)
                 : 0.5f;
+            ++panelAnalogRevision_;
             ++stateRevision_;
         }
         return;
