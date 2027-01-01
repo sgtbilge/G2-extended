@@ -188,14 +188,11 @@ public:
         const auto& s = owner_.snapshot_;
         g.addTransform(toScreen());
 
-        // Transparent outside the indigo surround so LiveView's single continuous Nord Red chassis shines through.
-        // Top-left Nord Modular G2X+ silkscreen on the upper red chassis lip (y=0..46):
-        g.setColour(juce::Colours::white.withAlpha(0.95f));
-        g.setFont(juce::FontOptions(32.0f, juce::Font::bold));
-        g.drawText("nord", juce::Rectangle<float>(28.0f, 6.0f, 118.0f, 34.0f), juce::Justification::centredLeft, false);
+        // Transparent outside the indigo surround so LiveView's single continuous red chassis shines through.
+        // Top-left MODULAR G2X+ silkscreen on the upper red chassis lip (y=0..46):
         g.setColour(juce::Colour(0xff1b1d28));
         g.setFont(juce::FontOptions(26.0f, juce::Font::bold));
-        g.drawText("MODULAR G2X+", juce::Rectangle<float>(120.0f, 8.0f, 320.0f, 32.0f), juce::Justification::centredLeft, false);
+        g.drawText("MODULAR G2X+", juce::Rectangle<float>(28.0f, 8.0f, 320.0f, 32.0f), juce::Justification::centredLeft, false);
 
         // Deep matte slate-indigo control surround
         const auto navy = toJuce(layout_.navyFrame);
@@ -1070,13 +1067,13 @@ void LiveView::paint(juce::Graphics& g)
         g.drawLine(c.x, c.y + ledR + 1.5f, c.x, deck.keyboard.y - 1.5f, 1.0f);
     }
 
-    // Crisp Clavia silkscreen on the right of the red deck strip, strictly clear of all four Split LEDs
+    // Silkscreen descriptor on the right of the red deck strip, strictly clear of all four Split LEDs
     const auto brand = toJuce(deck.deckBrand);
     if (brand.getWidth() >= 120.0f && brand.getHeight() >= 10.0f) {
         const float fontH = std::clamp(brand.getHeight() * 0.56f, 8.0f, 12.5f);
         g.setColour(juce::Colours::white.withAlpha(0.84f));
         g.setFont(juce::FontOptions(fontH, juce::Font::bold));
-        g.drawText("MODULAR SYNTHESIZER   MADE IN SWEDEN BY CLAVIA", brand, juce::Justification::centredRight, false);
+        g.drawText("MODULAR SYNTHESIZER", brand, juce::Justification::centredRight, false);
     }
 
     // Live key-related MIDI expression telemetry pill on the left of the red deck strip (EigenGoom style)
