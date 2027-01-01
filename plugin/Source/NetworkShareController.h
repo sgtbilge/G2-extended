@@ -1,5 +1,6 @@
-// Owns the optional in-process TCP g2bridge server and Bonjour _g2bridge._tcp advertisement
-// for sharing the running Emulated G2 with tablet companions (extracted from G2EditorProcessor, X-42).
+// Owns the optional in-process TCP g2bridge server (Bonjour _g2bridge._tcp) AND
+// the localhost Virtual USB port (127.0.0.1:17621) so G2Tablet in the iPad
+// Simulator can plug directly into the running Emulated G2's USB chip.
 #pragma once
 
 #include "g2/proto/link.hpp"
@@ -27,16 +28,32 @@ public:
     std::uint16_t port() const;
     juce::String pin() const;
 
+    // Localhost Virtual USB port (127.0.0.1:17621), enabled by default so iPad Simulator
+    // Direct USB works out-of-the-box whenever the Emulated G2 is running.
+    bool virtualUsbEnabled() const { return virtualUsbEnabled_; }
+    bool setVirtualUsbEnabled(bool on, juce::String* error = nullptr);
+    std::uint16_t virtualUsbPort() const;
+    bool virtualUsbClientConnected() const;
+
     // Connects `synth` to `engine` either directly (when sharing is off) or through the local TCP bridge
-    // (when sharing is on). If binding port 17620 fails, clears `enabled_`, sets `error`, and falls back
-    // to a direct local link to `engine` (X-34).
+    // (when sharing is on), while keeping the localhost Virtual USB port ready for iPad Simulator handover.
     bool attach(EmulatedSoundEngine& engine, g2ui::SynthSync& synth, const g2::proto::PanelWheels& initialWheels,
                 AnalogCallback onAnalog, juce::String* error = nullptr);
     void detach();
     void setPanelWheels(const g2::proto::PanelWheels& wheels);
 
 private:
+    bool attachDesktopLink(juce::String* error = nullptr);
+    void parkDesktopLinkForVirtualUsb();
+
     struct Bridge;
+    struct VirtualUsbWatch;
     std::unique_ptr<Bridge> bridge_;
+    std::unique_ptr<VirtualUsbWatch> virtualUsb_;
+    EmulatedSoundEngine* engine_ = nullptr;
+    g2ui::SynthSync* synth_ = nullptr;
+    g2::proto::PanelWheels latestWheels_{};
+    AnalogCallback onAnalog_;
     bool enabled_ = false;
+    bool virtualUsbEnabled_ = true;
 };

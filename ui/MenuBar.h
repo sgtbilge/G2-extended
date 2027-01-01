@@ -63,7 +63,7 @@ inline std::vector<int> items(const std::string& menu)
         return {kEmulatorFirmware, kSeparator,
                 kEmulatorBufferBase, kEmulatorExpansion, kSeparator,
                 kHostClock, kMixOut34, kSeparator,
-                kEmulatorNetworkShare};
+                kEmulatorNetworkShare, kEmulatorVirtualUsb};
     if (menu == "Settings")
         return {kAudioSettings, kMidiOutOff, kSeparator,
                 kKnobModeVertical, kWheelEditsKnobs, kDoubleClickMorph, kSeparator,

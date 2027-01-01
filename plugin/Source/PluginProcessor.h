@@ -101,6 +101,10 @@ public:
     bool setNetworkShare(bool on, juce::String* error = nullptr) override { return emu_->setNetworkShare(on, error); }
     std::uint16_t networkSharePort() const override { return emu_->networkSharePort(); }
     juce::String networkSharePin() const override { return emu_->networkSharePin(); }
+    bool virtualUsbEnabled() const override { return emu_->virtualUsbEnabled(); }
+    bool setVirtualUsbEnabled(bool on, juce::String* error = nullptr) override { return emu_->setVirtualUsbEnabled(on, error); }
+    std::uint16_t virtualUsbPort() const override { return emu_->virtualUsbPort(); }
+    bool virtualUsbClientConnected() const override { return emu_->virtualUsbClientConnected(); }
 #endif
 
     // Non-empty if the last host state restore had errors (shown when editor opens, X-13).

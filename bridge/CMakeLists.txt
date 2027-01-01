@@ -9,6 +9,7 @@ add_library(g2bridgelib STATIC
   src/server.cpp
   src/bridge_link.cpp
   src/spawn.cpp
+  src/virtual_usb.cpp
 )
 target_include_directories(g2bridgelib PUBLIC include)
 target_link_libraries(g2bridgelib PUBLIC g2proto)

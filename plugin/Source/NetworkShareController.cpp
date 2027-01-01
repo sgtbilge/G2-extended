@@ -6,6 +6,7 @@
 
 #include "g2/bridge/bridge_link.hpp"
 #include "g2/bridge/server.hpp"
+#include "g2/bridge/virtual_usb.hpp"
 #include "g2emu/panel.hpp"
 #include "g2emu/transport.hpp"
 
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef __APPLE__
@@ -34,6 +36,75 @@ std::string randomHexToken()
     std::snprintf(buf, sizeof buf, "%016llx%016llx",
                   static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
     return buf;
+}
+
+// Dormant SynthLink installed on SynthSync (`Kind::Emulated`) while an external
+// USB host (G2Tablet in iPad Simulator) owns the Emulated G2's single ISP1181
+// USB port. Keeps EmulatedSoundEngine's 96 kHz DSPs, audio output, MIDI, and
+// Live Front Panel running uninterrupted while showing clear toolbar status.
+class ParkedUsbLink final : public g2::proto::SynthLink {
+public:
+    explicit ParkedUsbLink(std::string label) : label_(std::move(label)) {}
+
+    void setListener(Listener*) override {}
+    void tick() override {}
+    g2::proto::Status status() const override { return g2::proto::Status::NoDevice; }
+    bool synced() const override { return false; }
+    std::string statusLine() const override { return label_; }
+    const g2::proto::SynthState& state() const override { return empty_; }
+    void restart() override {}
+    void resync() override {}
+    void resyncSlot(int) override {}
+
+    void sendPatch(int, const g2::Patch&, const std::string&) override {}
+    void sendPerformance(const g2::Performance&, const std::string&, std::optional<bool>) override {}
+    void setParam(int, g2::Location, g2::u8, g2::u8, g2::u8, g2::u8) override {}
+    void selectParam(int, g2::Location, g2::u8, g2::u8) override {}
+    void setMorph(int, g2::Location, g2::u8, g2::u8, g2::u8, int, g2::u8, bool) override {}
+    void selectVariation(int, g2::u8) override {}
+    void copyVariation(int, g2::u8, g2::u8) override {}
+    void setMode(int, g2::Location, g2::u8, g2::u8, g2::u8) override {}
+    void assignKnob(int, int, g2::Location, g2::u8, g2::u8) override {}
+    void deassignKnob(int, int) override {}
+    void assignMidiCc(int, g2::u8, g2::Location, g2::u8, g2::u8) override {}
+    void deassignMidiCc(int, g2::u8) override {}
+    void selectSlot(int) override {}
+    void loadFromFlash(int, g2::u8, g2::u8) override {}
+    void storeToFlash(int, g2::u8, g2::u8) override {}
+    void playNote(g2::u8, bool) override {}
+    void edit(int, std::vector<g2::proto::Molecule>) override {}
+
+private:
+    std::string label_;
+    g2::proto::SynthState empty_{};
+};
+
+void drainMachineUsbIn(g2emu::Machine& machine)
+{
+    g2emu::Machine::UsbIn unused;
+    while (machine.usbTake(unused)) {
+    }
+}
+
+g2::bridge::VirtualUsbDevicePort makeMachineUsbPort(g2emu::Machine& machine)
+{
+    machine.plugUsb();
+    drainMachineUsbIn(machine);
+
+    g2::bridge::VirtualUsbDevicePort port;
+    port.arrived = [&machine] { return machine.usbArrived(); };
+    port.takeIn = [&machine](bool& isBulk, std::vector<std::uint8_t>& data) {
+        g2emu::Machine::UsbIn in;
+        if (!machine.usbTake(in))
+            return false;
+        isBulk = in.bulk;
+        data = std::move(in.data);
+        return true;
+    };
+    port.sendOut = [&machine](std::span<const std::uint8_t> frame) {
+        machine.usbSend(frame);
+    };
+    return port;
 }
 
 // Mirrors EmulatorController's exact g2emu::PanelLed -> g2ui::PanelLed mapping so
@@ -182,6 +253,42 @@ private:
     }
 };
 
+struct NetworkShareController::VirtualUsbWatch final : private juce::Timer {
+    NetworkShareController& owner;
+    g2::bridge::VirtualUsbServer server;
+
+    explicit VirtualUsbWatch(NetworkShareController& o) : owner(o) {}
+
+    bool start(std::string* error = nullptr)
+    {
+        if (!server.start(g2::bridge::resolveVirtualUsbPort(), error))
+            return false;
+        startTimerHz(100);
+        return true;
+    }
+
+    ~VirtualUsbWatch() override
+    {
+        stopTimer();
+        server.stop();
+    }
+
+private:
+    void timerCallback() override
+    {
+        if (owner.engine_ == nullptr || owner.synth_ == nullptr)
+            return;
+        const auto ev = server.pollHandover();
+        if (ev.clientWaitingForDevice) {
+            owner.parkDesktopLinkForVirtualUsb();
+            server.activateDevice(makeMachineUsbPort(owner.engine_->machine()));
+        } else if (ev.clientDisconnected) {
+            drainMachineUsbIn(owner.engine_->machine());
+            owner.attachDesktopLink(nullptr);
+        }
+    }
+};
+
 NetworkShareController::NetworkShareController() = default;
 NetworkShareController::~NetworkShareController() = default;
 
@@ -195,23 +302,83 @@ juce::String NetworkShareController::pin() const
     return bridge_ ? juce::String(bridge_->server.authToken()) : juce::String{};
 }
 
+std::uint16_t NetworkShareController::virtualUsbPort() const
+{
+    return virtualUsb_ ? virtualUsb_->server.port() : 0;
+}
+
+bool NetworkShareController::virtualUsbClientConnected() const
+{
+    return virtualUsb_ && virtualUsb_->server.clientConnected();
+}
+
+bool NetworkShareController::setVirtualUsbEnabled(bool on, juce::String* error)
+{
+    if (virtualUsbEnabled_ == on)
+        return true;
+    virtualUsbEnabled_ = on;
+    if (engine_ == nullptr || synth_ == nullptr)
+        return true;
+
+    if (!on) {
+        const bool hadClient = virtualUsbClientConnected();
+        virtualUsb_.reset();
+        if (hadClient) {
+            drainMachineUsbIn(engine_->machine());
+            attachDesktopLink(nullptr);
+        }
+        return true;
+    }
+
+    auto watch = std::make_unique<VirtualUsbWatch>(*this);
+    std::string bindErr;
+    if (!watch->start(&bindErr)) {
+        virtualUsbEnabled_ = false;
+        if (error != nullptr)
+            *error = bindErr.empty() ? juce::String("Could not bind Virtual USB port 127.0.0.1:17621")
+                                     : juce::String(bindErr);
+        return false;
+    }
+    virtualUsb_ = std::move(watch);
+    return true;
+}
+
 void NetworkShareController::detach()
 {
+    virtualUsb_.reset();
     bridge_.reset();
+    engine_ = nullptr;
+    synth_ = nullptr;
 }
 
 void NetworkShareController::setPanelWheels(const g2::proto::PanelWheels& wheels)
 {
+    latestWheels_ = wheels;
     if (bridge_)
         bridge_->server.setPanelWheels(wheels);
 }
 
-bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync& synth,
-                                    const g2::proto::PanelWheels& initialWheels, AnalogCallback onAnalog,
-                                    juce::String* error)
+void NetworkShareController::parkDesktopLinkForVirtualUsb()
 {
-    synth.disconnect();
+    if (synth_ == nullptr)
+        return;
     bridge_.reset();
+    const auto p = virtualUsbPort();
+    std::string msg = "Emulated G2 (USB -> Simulator";
+    if (p != 0)
+        msg += " :" + std::to_string(p);
+    msg += ")";
+    synth_->connectEmulated(std::make_unique<ParkedUsbLink>(std::move(msg)));
+}
+
+bool NetworkShareController::attachDesktopLink(juce::String* error)
+{
+    if (engine_ == nullptr || synth_ == nullptr)
+        return false;
+
+    bridge_.reset();
+    drainMachineUsbIn(engine_->machine());
+
     if (enabled_) {
         const std::string adminToken = randomHexToken();
         g2::bridge::BridgeServer::Options opts;
@@ -223,12 +390,12 @@ bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync
         opts.adminToken = adminToken;
         opts.allowTcpDestructiveOps = false;
         opts.stay = true;
-        auto next = std::make_unique<Bridge>(engine, g2emu::emulatedG2Link(engine.machine()), opts);
+        auto next = std::make_unique<Bridge>(*engine_, g2emu::emulatedG2Link(engine_->machine()), opts);
         std::string bindError;
         if (next->start(&bindError)) {
-            next->server.setPanelWheels(initialWheels);
+            next->server.setPanelWheels(latestWheels_);
             next->syncPanelState(true);
-            next->server.setPanelAnalogHandler(std::move(onAnalog));
+            next->server.setPanelAnalogHandler(onAnalog_);
             const auto listenPort = next->server.tcpPort();
             bridge_ = std::move(next);
             g2::bridge::BridgeLink::Options linkOpts;
@@ -237,15 +404,40 @@ bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync
             linkOpts.tcpPort = listenPort;
             linkOpts.authToken = adminToken;
             linkOpts.reconnectMs = 100;
-            synth.connectEmulated(std::make_unique<g2::bridge::BridgeLink>(linkOpts));
+            synth_->connectEmulated(std::make_unique<g2::bridge::BridgeLink>(linkOpts));
             return true;
         }
         enabled_ = false;
         if (error != nullptr)
             *error = bindError.empty() ? juce::String("Could not bind TCP port 17620") : juce::String(bindError);
-        synth.connectEmulated(g2emu::emulatedG2Link(engine.machine()));
+        synth_->connectEmulated(g2emu::emulatedG2Link(engine_->machine()));
         return false;
     }
-    synth.connectEmulated(g2emu::emulatedG2Link(engine.machine()));
+    synth_->connectEmulated(g2emu::emulatedG2Link(engine_->machine()));
     return true;
+}
+
+bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync& synth,
+                                    const g2::proto::PanelWheels& initialWheels, AnalogCallback onAnalog,
+                                    juce::String* error)
+{
+    engine_ = &engine;
+    synth_ = &synth;
+    latestWheels_ = initialWheels;
+    onAnalog_ = std::move(onAnalog);
+
+    if (virtualUsbEnabled_ && (!virtualUsb_ || !virtualUsb_->server.listening())) {
+        virtualUsb_.reset();
+        auto watch = std::make_unique<VirtualUsbWatch>(*this);
+        if (watch->start(nullptr))
+            virtualUsb_ = std::move(watch);
+    }
+
+    if (virtualUsbClientConnected()) {
+        parkDesktopLinkForVirtualUsb();
+        virtualUsb_->server.activateDevice(makeMachineUsbPort(engine.machine()));
+        return true;
+    }
+
+    return attachDesktopLink(error);
 }

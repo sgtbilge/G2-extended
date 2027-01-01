@@ -25,6 +25,7 @@ enum MenuId {
     kSendPatchBase = 710,     // + slot
     kGetPatchBase = 720,      // + slot
     kSynthEmulated = 730, kEmulatorFirmware, kHostClock, kMixOut34, kEmulatorExpansion, kEmulatorNetworkShare,
+    kEmulatorVirtualUsb,
     kEmulatorBufferBase = 740, // + buffer (EmulatorHost::emulatorBuffer)
     kEmulatedMenu = 750,       // Synth > Emulated G2 submenu (MenuBar.h)
     kSlotFileMenu = 751,       // File > Slot Actions submenu

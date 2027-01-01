@@ -90,6 +90,17 @@ public:
     }
     virtual std::uint16_t networkSharePort() const { return 0; }
     virtual juce::String networkSharePin() const { return {}; }
+
+    // Localhost Virtual USB port (127.0.0.1:17621 by default while the Emulated G2 runs)
+    // so G2Tablet in the iPad Simulator can plug directly into the emulated G2's USB chip.
+    virtual bool virtualUsbEnabled() const { return false; }
+    virtual bool setVirtualUsbEnabled(bool on, juce::String* error = nullptr)
+    {
+        juce::ignoreUnused(on, error);
+        return false;
+    }
+    virtual std::uint16_t virtualUsbPort() const { return 0; }
+    virtual bool virtualUsbClientConnected() const { return false; }
 };
 
 class LivePanelControl {

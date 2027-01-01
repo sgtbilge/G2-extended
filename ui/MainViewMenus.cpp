@@ -325,6 +325,18 @@ void MainView::addMenuItem(juce::PopupMenu& m, int id)
         m.addItem(item(kEmulatorNetworkShare, label, {}, true, on));
         break;
     }
+    case kEmulatorVirtualUsb: {
+        const bool on = emulator_->virtualUsbEnabled();
+        const auto port = emulator_->virtualUsbPort();
+        const bool plugged = emulator_->virtualUsbClientConnected();
+        juce::String label = "Virtual USB Port for Simulator (127.0.0.1:17621)";
+        if (on && port != 0) {
+            label = "Virtual USB Port (127.0.0.1:" + juce::String(port)
+                  + (plugged ? " — Simulator Connected)" : ")");
+        }
+        m.addItem(item(kEmulatorVirtualUsb, label, {}, true, on));
+        break;
+    }
     // Settings
     case kAudioSettings:
         if (onAudioSettings)
@@ -523,6 +535,24 @@ void MainView::menuItemSelected(int id, int)
             setStatus("Emulated G2 network share enabled (TCP :17620 when Emulated G2 starts)");
         } else {
             setStatus("Emulated G2 network share stopped");
+        }
+        menuItemsChanged();
+        return;
+    }
+    if (id == kEmulatorVirtualUsb && emulator_ != nullptr) {
+        const bool next = !emulator_->virtualUsbEnabled();
+        juce::String error;
+        const bool ok = emulator_->setVirtualUsbEnabled(next, &error);
+        if (!ok) {
+            setStatus("Could not bind Virtual USB port: "
+                      + (error.isNotEmpty() ? error : juce::String("127.0.0.1:17621 unavailable")));
+        } else if (next && emulator_->virtualUsbPort() != 0) {
+            setStatus("Virtual USB port ready on 127.0.0.1:" + juce::String(emulator_->virtualUsbPort())
+                      + " — tap Direct USB-C in G2Tablet on iPad Simulator");
+        } else if (next) {
+            setStatus("Virtual USB port enabled (127.0.0.1:17621 when Emulated G2 starts)");
+        } else {
+            setStatus("Virtual USB port stopped");
         }
         menuItemsChanged();
         return;

@@ -170,8 +170,14 @@ juce::String SynthSync::statusText() const
         return "Not connected";
     if (kind_ == Kind::Virtual)
         return link_->synced() ? "Virtual G2" : "Virtual G2: connecting...";
-    if (kind_ == Kind::Emulated)
-        return link_->synced() ? "Emulated " + juce::String(link_->statusLine()) : "Emulated G2: starting...";
+    if (kind_ == Kind::Emulated) {
+        if (link_->synced())
+            return "Emulated " + juce::String(link_->statusLine());
+        const auto line = link_->statusLine();
+        if (line.rfind("Emulated ", 0) == 0)
+            return juce::String(line);
+        return "Emulated G2: starting...";
+    }
     if (link_->synced())
         return juce::String(link_->statusLine());
     if (link_->connected())

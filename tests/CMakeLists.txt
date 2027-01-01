@@ -37,6 +37,7 @@ add_executable(g2tests
   test_proto_live.cpp
   test_proto_log.cpp
   test_bridge.cpp
+  test_virtual_usb.cpp
   test_bank_transfer.cpp
   test_flash.cpp
   test_engine.cpp

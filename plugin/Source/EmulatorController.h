@@ -90,6 +90,12 @@ public:
     juce::String networkSharePin() const { return networkShare_.pin(); }
     void syncNetworkWheels();
 
+    // Localhost Virtual USB port (127.0.0.1:17621) for iPad Simulator Direct USB.
+    bool virtualUsbEnabled() const { return networkShare_.virtualUsbEnabled(); }
+    bool setVirtualUsbEnabled(bool on, juce::String* error = nullptr) { return networkShare_.setVirtualUsbEnabled(on, error); }
+    std::uint16_t virtualUsbPort() const { return networkShare_.virtualUsbPort(); }
+    bool virtualUsbClientConnected() const { return networkShare_.virtualUsbClientConnected(); }
+
     // Front panel & MIDI (message thread).
     void midiIn(std::span<const std::uint8_t> bytes);
     g2ui::PanelSnapshot panelSnapshot() const;
