@@ -10,6 +10,7 @@
 // re/notes/usb-protocol.md §1.3, §2) — strictly over 127.0.0.1 loopback.
 #pragma once
 
+#include "g2/proto/link.hpp"
 #include "g2/proto/transport.hpp"
 
 #include <cstddef>
@@ -33,11 +34,14 @@ inline constexpr std::size_t kVirtualUsbMaxBulkInBytes = 65536;
 inline constexpr std::size_t kVirtualUsbMaxZeroLengthReads = 4;
 
 enum class VirtualUsbEvent : std::uint8_t {
-    Arrived = 1,   // 0 bytes (device -> host)
-    Removed = 2,   // 0 bytes (device -> host)
-    Interrupt = 3, // 16 bytes (device -> host, EP 0x81)
-    BulkIn = 4,    // 0..65536 bytes (device -> host, EP 0x82; 0 bytes = ISP1181 ZLP)
-    BulkOut = 5,   // 1..32768 bytes (host -> device, EP 0x03)
+    Arrived = 1,        // 0 bytes (device -> host)
+    Removed = 2,        // 0 bytes (device -> host)
+    Interrupt = 3,      // 16 bytes (device -> host, EP 0x81)
+    BulkIn = 4,         // 0..65536 bytes (device -> host, EP 0x82; 0 bytes = ISP1181 ZLP)
+    BulkOut = 5,        // 1..32768 bytes (host -> device, EP 0x03)
+    PanelState = 6,     // sideband: live Emulated G2 OS LEDs, 8x15 knob rings, 5x2 LCDs (device -> host)
+    PanelWheels = 7,    // sideband: live Emulated G2 wheels & pitch stick (device -> host)
+    SetPanelAnalog = 8, // sideband: PitchStick / ModWheel / GlobalWheel 1-2 write (host -> device)
 };
 
 enum class VirtualUsbParseResult : std::uint8_t {
@@ -58,6 +62,19 @@ VirtualUsbParseResult extractVirtualUsbPacket(std::vector<std::uint8_t>& rxBuf,
                                               std::size_t& rxCursor,
                                               VirtualUsbEvent& kindOut,
                                               std::vector<std::uint8_t>& payloadOut);
+
+// Sideband encoders/decoders for mirroring exact Emulated G2 OS front-panel LEDs,
+// knob rings, LCDs, and wheels over the Simulator <-> Emulator Virtual USB cable.
+std::vector<std::uint8_t> encodeVirtualUsbPanelState(const g2::proto::PanelMirrorState& state);
+bool decodeVirtualUsbPanelState(std::span<const std::uint8_t> payload, g2::proto::PanelMirrorState& out);
+
+std::vector<std::uint8_t> encodeVirtualUsbPanelWheels(const g2::proto::PanelWheels& wheels);
+bool decodeVirtualUsbPanelWheels(std::span<const std::uint8_t> payload, g2::proto::PanelWheels& out);
+
+std::vector<std::uint8_t> encodeVirtualUsbSetAnalog(g2::proto::PanelAnalogControl control, float value);
+bool decodeVirtualUsbSetAnalog(std::span<const std::uint8_t> payload,
+                               g2::proto::PanelAnalogControl& controlOut,
+                               float& valueOut);
 
 // Raw device-side USB port callbacks (satisfied by g2emu::Machine or g2::proto::Emulator).
 struct VirtualUsbDevicePort {
@@ -158,6 +175,11 @@ public:
     HandoverEvents pollHandover();
     void activateDevice(VirtualUsbDevicePort device);
 
+    // Optional Emulated G2 front-panel LED/ring/LCD & wheel sideband mirror.
+    void setPanelState(const g2::proto::PanelMirrorState& state);
+    void setPanelWheels(const g2::proto::PanelWheels& wheels);
+    void setPanelAnalogHandler(std::function<void(g2::proto::PanelAnalogControl, float)> handler);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -174,6 +196,12 @@ public:
 
     bool connected() const;
     std::string lastError() const;
+
+    // Latest sideband front-panel LED/ring/LCD & wheel mirror received from Emulated G2.
+    g2::proto::PanelMirrorState panelState() const;
+    g2::proto::PanelWheels panelWheels() const;
+    std::uint64_t panelRevision() const;
+    bool sendPanelAnalog(g2::proto::PanelAnalogControl control, float value);
 
 private:
     struct Impl;

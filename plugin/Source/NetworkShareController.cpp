@@ -256,19 +256,45 @@ private:
 struct NetworkShareController::VirtualUsbWatch final : private juce::Timer {
     NetworkShareController& owner;
     g2::bridge::VirtualUsbServer server;
+    std::uint64_t lastPanelGeneration = 0;
+    int panelPollDivider = 0;
+    std::shared_ptr<int> alive = std::make_shared<int>(0);
 
     explicit VirtualUsbWatch(NetworkShareController& o) : owner(o) {}
 
+    void syncPanelState(bool force = false)
+    {
+        if (owner.engine_ == nullptr)
+            return;
+        const auto gen = owner.engine_->machine().panel().generation;
+        if (!force && gen == lastPanelGeneration)
+            return;
+        lastPanelGeneration = gen;
+        server.setPanelState(capturePanelMirror(*owner.engine_));
+    }
+
     bool start(std::string* error = nullptr)
     {
+        server.setPanelAnalogHandler([this, weakAlive = std::weak_ptr<int>(alive)](
+                                         g2::proto::PanelAnalogControl ctrl, float val) {
+            juce::MessageManager::callAsync([this, weakAlive, ctrl, val] {
+                if (!weakAlive.lock())
+                    return;
+                if (owner.onAnalog_)
+                    owner.onAnalog_(ctrl, val);
+            });
+        });
         if (!server.start(g2::bridge::resolveVirtualUsbPort(), error))
             return false;
+        server.setPanelWheels(owner.latestWheels_);
+        syncPanelState(true);
         startTimerHz(100);
         return true;
     }
 
     ~VirtualUsbWatch() override
     {
+        alive.reset();
         stopTimer();
         server.stop();
     }
@@ -281,10 +307,16 @@ private:
         const auto ev = server.pollHandover();
         if (ev.clientWaitingForDevice) {
             owner.parkDesktopLinkForVirtualUsb();
+            server.setPanelWheels(owner.latestWheels_);
+            syncPanelState(true);
             server.activateDevice(makeMachineUsbPort(owner.engine_->machine()));
         } else if (ev.clientDisconnected) {
             drainMachineUsbIn(owner.engine_->machine());
             owner.attachDesktopLink(nullptr);
+        }
+        if (server.clientConnected() && ++panelPollDivider >= 3) { // ~33 Hz live OS panel LED/ring/LCD mirror
+            panelPollDivider = 0;
+            syncPanelState(false);
         }
     }
 };
@@ -356,6 +388,8 @@ void NetworkShareController::setPanelWheels(const g2::proto::PanelWheels& wheels
     latestWheels_ = wheels;
     if (bridge_)
         bridge_->server.setPanelWheels(wheels);
+    if (virtualUsb_)
+        virtualUsb_->server.setPanelWheels(wheels);
 }
 
 void NetworkShareController::parkDesktopLinkForVirtualUsb()
@@ -431,6 +465,11 @@ bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync
         auto watch = std::make_unique<VirtualUsbWatch>(*this);
         if (watch->start(nullptr))
             virtualUsb_ = std::move(watch);
+    }
+
+    if (virtualUsb_ != nullptr) {
+        virtualUsb_->server.setPanelWheels(latestWheels_);
+        virtualUsb_->syncPanelState(true);
     }
 
     if (virtualUsbClientConnected()) {

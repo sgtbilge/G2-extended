@@ -161,3 +161,74 @@ TEST_CASE("Virtual USB coordinated handover parks desktop host while Simulator U
     CHECK(emu.state().slots[0].name == "EditedOnIpad");
     CHECK(emu.state().slots[0].patch.va.modules.size() == 2);
 }
+
+TEST_CASE("Virtual USB mirrors exact Emulated G2 OS PanelMirrorState LEDs, rings, LCDs, and wheels", "[virtual_usb]")
+{
+    Emulator emu;
+    VirtualUsbServer server;
+    server.setStandaloneDevice(makeEmulatorUsbPort(emu, /*injectIsp1181Zlps=*/true));
+
+    PanelMirrorState initialPanel;
+    initialPanel.valid = true;
+    initialPanel.setLed(11, true); // FocusA
+    initialPanel.setLed(31, true); // Var1
+    // Deliberately leave Patch (5) and KnobUpper1..8 (47..54) OFF, matching real G2 OS 1.62!
+    initialPanel.ringMasks[0] = 0x0080u; // center LED 7
+    initialPanel.hasDisplays = true;
+    initialPanel.displayLines[0][0] = "A:Init Patch    ";
+    initialPanel.displayLines[0][1] = "Var 1  Page A1  ";
+    server.setPanelState(initialPanel);
+
+    PanelWheels initialWheels;
+    initialWheels.valid = true;
+    initialWheels.modWheel = 0.75f;
+    initialWheels.globalWheel1 = 0.25f;
+    initialWheels.globalWheel2 = 0.50f;
+    initialWheels.pitchStick = 0.50f;
+    server.setPanelWheels(initialWheels);
+
+    std::optional<std::pair<PanelAnalogControl, float>> receivedAnalog;
+    server.setPanelAnalogHandler([&](PanelAnalogControl ctrl, float val) {
+        receivedAnalog = std::make_pair(ctrl, val);
+    });
+
+    std::string err;
+    REQUIRE(server.start(0, &err));
+
+    auto usbPtr = std::make_unique<VirtualUsbTransport>(server.port(), /*reconnectMs=*/20);
+    auto* usbRaw = usbPtr.get();
+    LocalLink hostLink(std::move(usbPtr));
+
+    REQUIRE(waitUntil([&] {
+        return hostLink.synced() && usbRaw->panelState().valid && usbRaw->panelWheels().valid;
+    }, &hostLink));
+
+    const auto gotPanel = usbRaw->panelState();
+    CHECK(gotPanel.led(11));
+    CHECK(gotPanel.led(31));
+    CHECK_FALSE(gotPanel.led(5));  // Patch menu LED stays OFF
+    CHECK_FALSE(gotPanel.led(47)); // KnobUpper1 stays OFF
+    CHECK(gotPanel.ringMasks[0] == 0x0080u);
+    CHECK(gotPanel.hasDisplays);
+    CHECK(gotPanel.displayLines[0][0] == "A:Init Patch    ");
+
+    const auto gotWheels = usbRaw->panelWheels();
+    CHECK(std::abs(gotWheels.modWheel - 0.75f) < 0.002f);
+    CHECK(std::abs(gotWheels.globalWheel1 - 0.25f) < 0.002f);
+
+    // Live OS LED update from Emulator -> USB host.
+    const auto prevRev = usbRaw->panelRevision();
+    PanelMirrorState updatedPanel = initialPanel;
+    updatedPanel.setLed(31, false);
+    updatedPanel.setLed(32, true); // Var2
+    server.setPanelState(updatedPanel);
+
+    REQUIRE(waitUntil([&] { return usbRaw->panelRevision() > prevRev && usbRaw->panelState().led(32); }, &hostLink));
+    CHECK_FALSE(usbRaw->panelState().led(31));
+
+    // Analog wheel move from USB host -> Emulator.
+    CHECK(usbRaw->sendPanelAnalog(PanelAnalogControl::ModWheel, 0.90f));
+    REQUIRE(waitUntil([&] { return receivedAnalog.has_value(); }, &hostLink));
+    CHECK(receivedAnalog->first == PanelAnalogControl::ModWheel);
+    CHECK(std::abs(receivedAnalog->second - 0.90f) < 0.002f);
+}
