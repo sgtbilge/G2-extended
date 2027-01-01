@@ -159,6 +159,7 @@ void EmulatedSoundEngine::prepare(double sampleRate, int maxBlock)
     framesRead_ = 0;
     rendered_ = 0;
     lastBlock_ = 0;
+    transferGain_ = transferMuted_.load(std::memory_order_acquire) ? 0.0f : 1.0f;
     dropouts_.reset();
 }
 
@@ -226,8 +227,11 @@ void EmulatedSoundEngine::render(juce::AudioBuffer<float>& out, const juce::Midi
     // in 96 kHz frames after the next frame read, plus the runner's fixed latency.
     // System Exclusive too (patch and performance dumps, requests [manual p.131]): the emulated cable carries a
     // long message at its 3125 bytes a second, real-time bytes of this block between its bytes.
+    const bool muted = transferMuted_.load(std::memory_order_acquire);
     for (const auto meta : midi) {
         const auto m = meta.getMessage();
+        if (muted && m.isNoteOn())
+            continue;
         const auto at = std::max(0.0, std::round(down_.position(static_cast<std::size_t>(std::max(0, meta.samplePosition)))));
         runner_->midiInAt({m.getRawData(), static_cast<std::size_t>(m.getRawDataSize())}, static_cast<std::uint32_t>(at));
     }
@@ -288,4 +292,23 @@ void EmulatedSoundEngine::render(juce::AudioBuffer<float>& out, const juce::Midi
     }
     if (more > 0 && !offline_ && runner_->machine().dacClock() != 0)
         dropouts_.record(more, got, out.getMagnitude(0, frames), g2emu::Machine::FrameRate);
+
+    // Smooth ~3 ms gain ramp to silence transient drones/sequencers during bulk Bank Import/Export.
+    const float targetGain = muted ? 0.0f : 1.0f;
+    if (transferGain_ != targetGain || targetGain < 1.0f) {
+        const float step = 1.0f / std::max(32.0f, static_cast<float>(hostRate_ * 0.003));
+        const int numCh = out.getNumChannels();
+        if (transferGain_ == targetGain && targetGain == 0.0f) {
+            out.clear();
+        } else {
+            for (int i = 0; i < frames; ++i) {
+                if (transferGain_ < targetGain)
+                    transferGain_ = (std::min)(targetGain, transferGain_ + step);
+                else if (transferGain_ > targetGain)
+                    transferGain_ = (std::max)(targetGain, transferGain_ - step);
+                for (int c = 0; c < numCh; ++c)
+                    out.getWritePointer(c)[i] *= transferGain_;
+            }
+        }
+    }
 }

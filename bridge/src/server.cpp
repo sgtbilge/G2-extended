@@ -490,7 +490,8 @@ void BridgeServer::execute(Editor& c, Reader& r)
         break;
     }
     case Op::LoadFromFlash:
-    case Op::StoreToFlash: {
+    case Op::StoreToFlash:
+    case Op::StoreToFlashBulk: {
         const int slot = r.u8();
         const auto bank = r.u8(), prog = r.u8();
         if (!r.failed()) {
@@ -502,13 +503,19 @@ void BridgeServer::execute(Editor& c, Reader& r)
                 } else if (!l.connected()) {
                     sendOpFailed(c, op, "Synth not connected");
                 } else {
-                    flashOrigins_.push_back({c.id, Op::StoreToFlash});
-                    l.storeToFlash(slot, bank, prog);
+                    flashOrigins_.push_back({c.id, op});
+                    if (op == Op::StoreToFlashBulk)
+                        l.storeToFlashBulk(slot, bank, prog);
+                    else
+                        l.storeToFlash(slot, bank, prog);
                 }
             }
         }
         break;
     }
+    case Op::RefreshFlashNames:
+        l.refreshFlashNames();
+        break;
     case Op::SetSynthSettings: {
         const auto m = r.molecule();
         if (const auto* d = m ? std::get_if<SynthData>(&*m) : nullptr; d && !r.failed()) {

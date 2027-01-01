@@ -302,6 +302,7 @@ private:
     void startBankExport();
     void beginExportToFolder(const juce::File& dir);
     void cancelTransfer(const juce::String& reason);
+    void stepTransfer();
     void timerCallback() override;
 
     SynthSync& synth_;
@@ -328,6 +329,8 @@ private:
     std::map<std::uint8_t, juce::File> importFiles_;
     juce::File exportDir_;
     juce::StringArray exportListLines_;
+    std::optional<std::pair<int, std::pair<g2::Patch, std::string>>> savedScratchSlot_;
+    bool steppingTransfer_ = false;
 };
 
 } // namespace g2ui::library_ui

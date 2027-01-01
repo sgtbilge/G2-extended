@@ -523,6 +523,63 @@ bool applyToSynth(SynthState& s, const Molecule& molecule)
                 s.midiLearn = m;
                 return true;
             },
+            [&](const FlashData& m) {
+                // Incremental store fragment (flag 0 inside 0x0B FlashStore reply, capture-006):
+                // merge added/updated entries directly into s.flash[type] in sorted (bank, prog)
+                // order. Full directory read chunks (flag 1 from 0x14 FlashDataRequest) are
+                // assembled in Client::flashScratch_ instead.
+                if (m.flag != 0 || m.type > 1)
+                    return false;
+                auto& list = s.flash[m.type];
+                std::pair<u8, u8> cursor{0, 0};
+                bool changed = false;
+                for (const auto& item : m.items) {
+                    using K = FlashItem::Kind;
+                    switch (item.kind) {
+                    case K::SetEntry: cursor = {item.bank, item.prog}; break;
+                    case K::SetProg: cursor.second = item.prog; break;
+                    case K::Empty: ++cursor.second; break;
+                    case K::Name: {
+                        const FlashName entry{cursor.first, cursor.second, item.name, item.category};
+                        const auto it = std::lower_bound(
+                            list.begin(), list.end(), entry,
+                            [](const FlashName& a, const FlashName& b) {
+                                return std::tie(a.bank, a.prog) < std::tie(b.bank, b.prog);
+                            });
+                        if (it != list.end() && it->bank == entry.bank && it->prog == entry.prog)
+                            *it = entry;
+                        else
+                            list.insert(it, entry);
+                        ++cursor.second;
+                        changed = true;
+                        break;
+                    }
+                    case K::EndOfChunk:
+                    case K::EndOfList:
+                        break;
+                    }
+                }
+                return changed;
+            },
+            [&](const FlashCommand& m) {
+                if (m.id != id::FlashDeleteDump || m.slot > 1)
+                    return false;
+                auto& list = s.flash[m.slot];
+                std::erase_if(list, [&](const FlashName& e) { return e.bank == m.bank && e.prog == m.prog; });
+                return true;
+            },
+            [&](const FlashDeleteRange& m) {
+                if (m.id != id::FlashDeleteRangeDump || m.type > 1)
+                    return false;
+                auto& list = s.flash[m.type];
+                const auto lo = std::make_pair(m.bank1, m.prog1);
+                const auto hi = std::make_pair(m.bank2, m.prog2);
+                std::erase_if(list, [&](const FlashName& e) {
+                    const auto key = std::make_pair(e.bank, e.prog);
+                    return key >= lo && key <= hi;
+                });
+                return true;
+            },
             [](const auto&) { return false; },
         },
         molecule);

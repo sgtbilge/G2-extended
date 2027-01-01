@@ -24,6 +24,7 @@
 #include <juce_events/juce_events.h>
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -129,6 +130,13 @@ public:
     // Uploads a patch/performance to a scratch slot (or perf) and stores it in flash (for Disk -> Synth / Bank Import).
     bool storePatchToBank(const g2::Patch& patch, const std::string& name, int scratchSlot, std::uint8_t bank, std::uint8_t prog);
     bool storePerformanceToBank(const g2::Performance& perf, const std::string& name, std::uint8_t bank, std::uint8_t prog);
+    // Restores a scratch slot's previous patch & name after a bulk bank import/export finishes.
+    void restoreScratchSlot(int slot, const g2::Patch& patch, const std::string& name);
+    // Triggers a full 40-bank flash directory verification scan once a bulk import completes.
+    void refreshFlashNames();
+    // True while a multi-item Bank Import / Bank Export is running (used to mute emulated audio & defer 8 MB flash gzip).
+    bool bulkTransferActive() const { return bulkTransferActive_.load(std::memory_order_acquire); }
+    void setBulkTransferActive(bool active);
     // Synth > Send Controller Snapshot (55) and Dump One (3D) to the synth's MIDI OUT.
     void sendControllerSnapshot();
     void dumpOne();
@@ -277,6 +285,7 @@ private:
     // report, a few seconds at most.
     std::optional<SynthContent> putBack_;
     double putBackAt_ = 0.0;
+    std::atomic<bool> bulkTransferActive_{false};
 };
 
 } // namespace g2ui

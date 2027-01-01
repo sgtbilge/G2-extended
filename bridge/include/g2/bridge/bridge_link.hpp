@@ -107,6 +107,8 @@ public:
     void selectSlot(int slot) override;
     void loadFromFlash(int slot, u8 bank, u8 prog) override;
     void storeToFlash(int slot, u8 bank, u8 prog) override;
+    void storeToFlashBulk(int slot, u8 bank, u8 prog) override;
+    void refreshFlashNames() override;
     void deleteFromFlash(u8 type, u8 bank, u8 prog) override;
     void deleteFlashBank(u8 type, u8 bank) override;
     void dumpOne() override;

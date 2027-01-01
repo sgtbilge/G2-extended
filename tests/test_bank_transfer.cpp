@@ -156,3 +156,78 @@ TEST_CASE("BankImport: counts occupied slots, advances on FlashResult, and count
     CHECK(h.link->emulator()->flash()[0][{0, 0}].name == "New A");
     CHECK(h.link->emulator()->flash()[0][{0, 1}].name == "New B");
 }
+
+TEST_CASE("BankImport: bulk storeToFlashBulk skips per-item 0x14 directory rescans and updates flash mirror immediately")
+{
+    LinkHarness h;
+    auto* emu = h.link->emulator();
+    REQUIRE(emu != nullptr);
+    emu->state().settings.memoryProtect = false;
+
+    // Seed 64 existing patches across Bank 1 (4 chunks of 16 names per full 0x14 rescan).
+    const auto seedBytes = savePatch(Patch::makeDefault());
+    for (u8 p = 0; p < 64; ++p)
+        emu->flash()[0][{1, p}] = {"Seed " + std::to_string(p), 0, seedBytes};
+
+    h.settle(30);
+    REQUIRE(h.link->synced());
+    REQUIRE(h.link->state().flash[0].size() == 64);
+
+    auto countFlashDataRequests = [&]() {
+        std::size_t count = 0;
+        for (const auto& f : emu->received()) {
+            if (f.versionRequest)
+                continue;
+            for (const auto& m : decode(f.molecules)) {
+                if (const auto* fc = std::get_if<FlashCommand>(&m); fc && fc->id == id::FlashDataRequest)
+                    ++count;
+            }
+        }
+        return count;
+    };
+
+    const std::size_t baselineReqs = countFlashDataRequests();
+
+    // Bulk-import 8 patches into Bank 0 using storeToFlashBulk (no 0x14 scan per patch!).
+    std::vector<BankImportMachine::Item> items;
+    for (u8 p = 0; p < 8; ++p)
+        items.push_back({p, "Fast " + std::to_string(p)});
+
+    auto sendBulkStore = [&](const BankImportMachine::Item& it, int slot, u8 bank) {
+        h.link->sendPatch(slot, Patch::makeDefault(), it.name);
+        h.link->storeToFlashBulk(slot, bank, it.prog);
+        return true;
+    };
+
+    h.importer.start(0, 3, 0, items, 5000);
+    for (std::uint64_t t = 0; h.importer.active() && t < 10000; t += 20) {
+        h.importer.tick(t, sendBulkStore);
+        h.settle(6);
+    }
+    REQUIRE_FALSE(h.importer.active());
+    CHECK(h.importer.succeeded() == 8);
+    CHECK(h.importer.failed() == 0);
+
+    // Zero 0x14 FlashDataRequest rescans during the 8-patch bulk import, yet the client's
+    // flash mirror ALREADY reflects all 72 patches (64 seeded + 8 newly stored) from the
+    // flag=0 FlashData fragments inside each FlashStore reply (capture-006)!
+    CHECK(countFlashDataRequests() == baselineReqs);
+    CHECK(h.link->state().flash[0].size() == 72);
+    CHECK(flashOccupantName(h.link->state(), 0, 0, 7) == std::optional<std::string>("Fast 7"));
+
+    // One final refreshFlashNames() at the end performs a single directory verification pass.
+    h.link->refreshFlashNames();
+    h.settle(25);
+    CHECK(countFlashDataRequests() > baselineReqs);
+    CHECK(h.link->state().flash[0].size() == 72);
+}
+
+TEST_CASE("BankImport: chooseBankImportScratchSlot avoids the audible focused slot in Patch Mode")
+{
+    // In Patch Mode (!perfMode), only focusedSlot is active on the G2 DACs: importing via an
+    // inactive background slot avoids compiling/sounding transient drone patches on Slot A.
+    CHECK(chooseBankImportScratchSlot(0, 0, false) == 3);
+    CHECK(chooseBankImportScratchSlot(1, 1, false) == 0);
+    CHECK(chooseBankImportScratchSlot(2, 0, false) == 2); // already a non-focused slot
+    CHECK(chooseBankImportScratchSlot(0, 0, true) == 0);  // Performance Mode keeps requested slot
+}

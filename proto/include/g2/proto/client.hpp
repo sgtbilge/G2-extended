@@ -176,7 +176,8 @@ public:
     void deassignMidiCc(int slot, u8 cc);
     void selectSlot(int slot);                       // 09 (performance bubble)
     void loadFromFlash(int slot, u8 bank, u8 prog);  // slot 4 = a performance; the synth releases
-    void storeToFlash(int slot, u8 bank, u8 prog);
+    void storeToFlash(int slot, u8 bank, u8 prog, bool refreshNames = true);
+    void refreshFlashNames();                        // re-reads patch & performance flash directories once
     void deleteFromFlash(u8 type, u8 bank, u8 prog); // 0C: type 0 patch, 1 performance
     void deleteFlashBank(u8 type, u8 bank);          // 0E: clears bank 0..31 / 0..7
     void dumpOne();                                  // 3D: dump active slot as SysEx on MIDI OUT

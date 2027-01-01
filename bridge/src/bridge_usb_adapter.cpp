@@ -505,8 +505,46 @@ struct BridgeUsbAdapter::Impl final : private g2::proto::SynthLink::Listener {
 
     void flashNamesChanged(g2::u8 type) override
     {
+        if (type > 1)
+            return;
         std::lock_guard<std::mutex> lock(mutex);
-        syncFlashNamesLocked(bridgeLink.state(), type);
+        const auto& src = bridgeLink.state();
+        const bool forwardToUsb = ready.load(std::memory_order_acquire) && !pendingFlash.has_value();
+        std::vector<g2::proto::Molecule> updates;
+        if (forwardToUsb) {
+            const auto& oldMap = emu.flash()[type];
+            std::map<std::pair<g2::u8, g2::u8>, std::pair<std::string, g2::u8>> newMap;
+            for (const auto& fn : src.flash[type])
+                newMap.emplace(std::make_pair(fn.bank, fn.prog), std::make_pair(fn.name, fn.category));
+
+            for (const auto& [key, _] : oldMap) {
+                if (newMap.find(key) == newMap.end())
+                    updates.push_back(g2::proto::FlashCommand{g2::proto::id::FlashDeleteDump, type, key.first, key.second});
+            }
+
+            std::vector<g2::proto::FlashName> upserts;
+            for (const auto& fn : src.flash[type]) {
+                const auto it = oldMap.find({fn.bank, fn.prog});
+                if (it == oldMap.end() || it->second.name != fn.name || it->second.category != fn.category)
+                    upserts.push_back(fn);
+            }
+            for (std::size_t i = 0; i < upserts.size(); i += 16) {
+                g2::proto::FlashData frag{0, type, {}};
+                const std::size_t end = (std::min)(upserts.size(), i + 16);
+                for (std::size_t j = i; j < end; ++j) {
+                    const auto& fn = upserts[j];
+                    frag.items.push_back({g2::proto::FlashItem::Kind::SetEntry, fn.bank, fn.prog, {}, 0});
+                    frag.items.push_back({g2::proto::FlashItem::Kind::Name, 0, 0, fn.name, fn.category});
+                }
+                frag.items.push_back({g2::proto::FlashItem::Kind::EndOfChunk, 0, 0, {}, 0});
+                updates.push_back(std::move(frag));
+            }
+        }
+        syncFlashNamesLocked(src, type);
+        if (!updates.empty()) {
+            emu.notify(g2::proto::kSlotSynth, std::move(updates));
+            drainEmulatorOutgoingLocked();
+        }
     }
 
     void paramChanged(int slot, const g2::proto::ParamChange& p) override

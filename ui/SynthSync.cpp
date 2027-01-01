@@ -64,6 +64,7 @@ void SynthSync::startLink(std::unique_ptr<g2::proto::SynthLink> link, Kind kind)
     unbind();
     audition_ = Audition::None; // nothing to put back on a synth that is gone
     putBack_.reset();
+    bulkTransferActive_.store(false, std::memory_order_release);
     if (link_)
         link_->setListener(nullptr);
     link_ = std::move(link);
@@ -788,7 +789,7 @@ bool SynthSync::storePatchToBank(const g2::Patch& patch, const std::string& name
         return false;
     leaveAuditionFor(scratchSlot);
     link_->sendPatch(scratchSlot, patch, name);
-    link_->storeToFlash(scratchSlot, bank, prog);
+    link_->storeToFlashBulk(scratchSlot, bank, prog);
     return true;
 }
 
@@ -801,8 +802,31 @@ bool SynthSync::storePerformanceToBank(const g2::Performance& perf, const std::s
         return false;
     leaveAuditionFor(4);
     link_->sendPerformance(perf, name, true);
-    link_->storeToFlash(4, bank, prog);
+    link_->storeToFlashBulk(4, bank, prog);
     return true;
+}
+
+void SynthSync::restoreScratchSlot(int slot, const g2::Patch& patch, const std::string& name)
+{
+    if (!ready() || !juce::isPositiveAndBelow(slot, 4))
+        return;
+    link_->sendPatch(slot, patch, name);
+    if (const int docSlot = docSlotFor(slot); docSlot >= 0) {
+        live_[static_cast<std::size_t>(slot)] = g2::proto::LiveSlot::uploaded(patch, name);
+        doc_.performLiveOnSlot(docSlot, [&](g2::Patch& p) { p = patch; });
+    }
+}
+
+void SynthSync::refreshFlashNames()
+{
+    if (ready())
+        link_->refreshFlashNames();
+}
+
+void SynthSync::setBulkTransferActive(bool active)
+{
+    if (bulkTransferActive_.exchange(active, std::memory_order_acq_rel) != active)
+        sendChangeMessage();
 }
 
 void SynthSync::sendControllerSnapshot()

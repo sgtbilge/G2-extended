@@ -102,6 +102,8 @@ enum class Op : u8 {
     DeleteFlashBank = 23,  // type, bank
     DumpOne = 24,          // (no body)
     SetPanelAnalog = 25,   // u8 PanelAnalogControl, u16 value (0..65535 -> 0..1)
+    StoreToFlashBulk = 26, // slot, bank, prog (skips per-item 40-bank 0x14 directory rescan)
+    RefreshFlashNames = 27,// (no body)
 };
 
 // Listener callbacks, in Event messages.

@@ -757,6 +757,7 @@ void Client::route(u8 slot, const std::vector<Molecule>& molecules, bool fromRep
 void Client::routeSynth(const std::vector<Molecule>& molecules, bool fromReply)
 {
     bool synthNews = false, perfNews = false, resyncAll = false;
+    bool flashNews[2] = {false, false};
     std::vector<int> released;
     for (const auto& m : molecules) {
         if (const auto* r = std::get_if<SessionNumber>(&m)) {
@@ -805,6 +806,19 @@ void Client::routeSynth(const std::vector<Molecule>& molecules, bool fromReply)
         }
         if (applyToSynth(state_, m)) {
             applied(kSlotSynth, m);
+            if (const auto* fd = std::get_if<FlashData>(&m); fd && fd->type <= 1) {
+                flashNews[fd->type] = true;
+                continue;
+            }
+            if (const auto* fc = std::get_if<FlashCommand>(&m); fc && fc->id == id::FlashDeleteDump && fc->slot <= 1) {
+                flashNews[fc->slot] = true;
+                continue;
+            }
+            if (const auto* fdr = std::get_if<FlashDeleteRange>(&m);
+                fdr && fdr->id == id::FlashDeleteRangeDump && fdr->type <= 1) {
+                flashNews[fdr->type] = true;
+                continue;
+            }
             const auto mid = idOf(m);
             (mid == id::SynthData || mid == id::Voices || mid == id::ClockInfo || mid == id::FlashUsage ? synthNews
                                                                                                         : perfNews) = true;
@@ -816,6 +830,11 @@ void Client::routeSynth(const std::vector<Molecule>& molecules, bool fromReply)
     } else {
         for (const int slot : released)
             resyncSlot(slot);
+    }
+    if (listener_) {
+        for (u8 t = 0; t < 2; ++t)
+            if (flashNews[t])
+                listener_->flashNamesChanged(t);
     }
     if (!fromReply && listener_) {
         if (synthNews)
@@ -1014,21 +1033,63 @@ void Client::loadFromFlash(int slot, u8 bank, u8 prog)
     });
 }
 
-void Client::storeToFlash(int slot, u8 bank, u8 prog)
+void Client::storeToFlash(int slot, u8 bank, u8 prog, bool refreshNames)
 {
     if (slot < 0 || slot > kSlotSynth)
         return;
-    // The synth does not send the new name list by itself: read it again once
-    // the store is answered, so editors see the new entry. The answer carries
-    // the result (0D), e.g. 4 when Memory Protect is on.
-    enqueueUser([slot, bank, prog] { return Bubble::synth({FlashCommand{id::FlashStore, static_cast<u8>(slot), bank, prog}}); },
-                [this, slot](const std::vector<Molecule>& reply) {
-                    for (const auto& m : reply)
-                        if (const auto* r = std::get_if<FlashResult>(&m); r && listener_)
-                            listener_->flashResult(*r);
-                    if (options_.readFlashNames)
-                        enqueueFlashNames(slot == kSlotSynth ? 1 : 0, 0, 0, false);
-                });
+    // A single store optionally triggers a full directory verification scan;
+    // bulk bank imports pass refreshNames=false because OS 1.62 returns a
+    // FlashData{flag=0} fragment inside the 0x0B reply (merged in routeSynth),
+    // avoiding an O(N^2) 40-bank rescan after every single patch.
+    enqueueUser(
+        [slot, bank, prog] { return Bubble::synth({FlashCommand{id::FlashStore, static_cast<u8>(slot), bank, prog}}); },
+        [this, slot, bank, prog, refreshNames](const std::vector<Molecule>& reply) {
+            const u8 type = (slot == kSlotSynth) ? 1 : 0;
+            bool accepted = false;
+            bool hadFragment = false;
+            for (const auto& m : reply) {
+                if (const auto* fd = std::get_if<FlashData>(&m); fd && fd->flag == 0 && fd->type == type)
+                    hadFragment = true;
+                if (const auto* r = std::get_if<FlashResult>(&m)) {
+                    if (r->result == 0 || r->result == 2 || r->result == 5)
+                        accepted = true;
+                    if (listener_)
+                        listener_->flashResult(*r);
+                }
+            }
+            if (!refreshNames) {
+                if (accepted && !hadFragment) {
+                    const std::string& name = (slot < kSlots)
+                        ? state_.slots[static_cast<std::size_t>(slot)].name
+                        : state_.perfName;
+                    const u8 category = (slot < kSlots)
+                        ? state_.slots[static_cast<std::size_t>(slot)].patch.header.category
+                        : u8{0};
+                    const Molecule frag = FlashData{
+                        0,
+                        type,
+                        {{FlashItem::Kind::SetEntry, bank, prog, {}, 0},
+                         {FlashItem::Kind::Name, 0, 0, name, category},
+                         {FlashItem::Kind::EndOfChunk, 0, 0, {}, 0}}};
+                    if (applyToSynth(state_, frag)) {
+                        applied(kSlotSynth, frag);
+                        if (listener_)
+                            listener_->flashNamesChanged(type);
+                    }
+                }
+                return;
+            }
+            if (options_.readFlashNames)
+                enqueueFlashNames(type, 0, 0, false);
+        });
+}
+
+void Client::refreshFlashNames()
+{
+    if (status_ != Status::Connected || !options_.readFlashNames)
+        return;
+    enqueueFlashNames(0, 0, 0, false);
+    sendNext();
 }
 
 void Client::deleteFromFlash(u8 type, u8 bank, u8 prog)

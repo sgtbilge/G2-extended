@@ -132,6 +132,8 @@ public:
     virtual void selectSlot(int slot) = 0;
     virtual void loadFromFlash(int slot, u8 bank, u8 prog) = 0;
     virtual void storeToFlash(int slot, u8 bank, u8 prog) = 0;
+    virtual void storeToFlashBulk(int slot, u8 bank, u8 prog) { storeToFlash(slot, bank, prog); }
+    virtual void refreshFlashNames() {}
     virtual void deleteFromFlash(u8 /*type*/, u8 /*bank*/, u8 /*prog*/) {}
     virtual void deleteFlashBank(u8 /*type*/, u8 /*bank*/) {}
     virtual void dumpOne() {}
@@ -196,7 +198,9 @@ public:
     void deassignMidiCc(int slot, u8 cc) override { client_.deassignMidiCc(slot, cc); }
     void selectSlot(int slot) override { client_.selectSlot(slot); }
     void loadFromFlash(int slot, u8 bank, u8 prog) override { client_.loadFromFlash(slot, bank, prog); }
-    void storeToFlash(int slot, u8 bank, u8 prog) override { client_.storeToFlash(slot, bank, prog); }
+    void storeToFlash(int slot, u8 bank, u8 prog) override { client_.storeToFlash(slot, bank, prog, true); }
+    void storeToFlashBulk(int slot, u8 bank, u8 prog) override { client_.storeToFlash(slot, bank, prog, false); }
+    void refreshFlashNames() override { client_.refreshFlashNames(); }
     void deleteFromFlash(u8 type, u8 bank, u8 prog) override { client_.deleteFromFlash(type, bank, prog); }
     void deleteFlashBank(u8 type, u8 bank) override { client_.deleteFlashBank(type, bank); }
     void dumpOne() override { client_.dumpOne(); }

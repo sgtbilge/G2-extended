@@ -97,6 +97,8 @@ public:
     void setOffline(bool offline) { offline_ = offline; }
     // Out 3/4 mixed into Out 1/2 when the host gives no channels for them (any thread).
     void setMixOut34(bool on) { mixOut34_ = on; }
+    // Click-free smooth output mute during bulk Bank Import / Export transfers (any thread).
+    void setTransferMuted(bool muted) { transferMuted_.store(muted, std::memory_order_release); }
 
     void prepare(double sampleRate, int maxBlock);
     void render(juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const juce::AudioBuffer<float>* in = nullptr);
@@ -129,10 +131,12 @@ private:
     bool expansion_ = false;
     g2io::DropoutTracker dropouts_;
     std::atomic<bool> mixOut34_{false};
+    std::atomic<bool> transferMuted_{false};
     std::atomic<float> in1Gain_{1.0f}; // the microphone preamp's gain while In 1 is the microphone, else 1
 
     // Audio thread.
     bool offline_ = false;
+    float transferGain_ = 1.0f;
     double hostRate_ = 96000.0;
     g2io::Resampler down_;           // outputs 1-4: 96 kHz to the host's rate
     std::vector<float> frames_;      // 4 channels, interleaved, as the runner gives them

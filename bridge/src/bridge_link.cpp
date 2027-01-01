@@ -360,6 +360,10 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
                     ++slotMutationRevision_[static_cast<std::size_t>(target)];
             } else {
                 ++synthRevision_;
+                if (std::holds_alternative<FlashData>(*molecule)
+                    || std::holds_alternative<FlashCommand>(*molecule)
+                    || std::holds_alternative<FlashDeleteRange>(*molecule))
+                    ++flashRevision_;
             }
             ++stateRevision_;
         }
@@ -590,6 +594,16 @@ void BridgeLink::loadFromFlash(int slot, u8 bank, u8 prog)
 void BridgeLink::storeToFlash(int slot, u8 bank, u8 prog)
 {
     op(std::move(opWriter(Op::StoreToFlash).u8(slotByte(slot)).u8(bank).u8(prog)));
+}
+
+void BridgeLink::storeToFlashBulk(int slot, u8 bank, u8 prog)
+{
+    op(std::move(opWriter(Op::StoreToFlashBulk).u8(slotByte(slot)).u8(bank).u8(prog)));
+}
+
+void BridgeLink::refreshFlashNames()
+{
+    op(opWriter(Op::RefreshFlashNames));
 }
 
 void BridgeLink::deleteFromFlash(u8 type, u8 bank, u8 prog)

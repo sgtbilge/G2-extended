@@ -30,6 +30,18 @@ inline bool flashResultAccepted(const g2::proto::FlashResult& r)
     return r.result == 0 || r.result == 2 || r.result == 5;
 }
 
+// Selects an inactive background slot for Patch Bank Import in Patch Mode (!perfMode)
+// whenever `requestedSlot` is the currently audible `focusedSlot`, preventing transient
+// drone/sequencer patches from sounding through the DACs and preserving the focused slot.
+inline int chooseBankImportScratchSlot(int requestedSlot, int focusedSlot, bool perfMode)
+{
+    const int req = (requestedSlot >= 0 && requestedSlot < 4) ? requestedSlot : 0;
+    if (perfMode)
+        return req;
+    const int focus = (focusedSlot >= 0 && focusedSlot < 4) ? focusedSlot : 0;
+    return (req == focus) ? ((focus + 3) % 4) : req;
+}
+
 // ---- Bank Export (X-12) ----------------------------------------------------
 // Captures the scratch slot once, waits for a real slot/performance arrival event
 // (NOT stateRevision(), which also moves on knob turns and LEDs), verifies the

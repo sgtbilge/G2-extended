@@ -556,12 +556,15 @@ void EmulatorController::onSynthChanged()
         setEngine(nullptr);
         host_.refreshState();
     }
+    if (emulated_ != nullptr)
+        emulated_->setTransferMuted(host_.synth.bulkTransferActive());
     if (host_.synth.kind() == Kind::Emulated && host_.synth.ready() && !emulatedLocal_) {
         emulatedLocal_ = true;
         applySynthSettings();
     }
-    if (g2io::emulatorSendsDocument(host_.synth.kind() == Kind::Emulated, host_.synth.ready(), host_.synth.bound(),
-                                    host_.document.generation(), emulatedSentGeneration_)) {
+    if (!host_.synth.bulkTransferActive()
+        && g2io::emulatorSendsDocument(host_.synth.kind() == Kind::Emulated, host_.synth.ready(), host_.synth.bound(),
+                                       host_.document.generation(), emulatedSentGeneration_)) {
         emulatedSentGeneration_ = host_.document.generation();
         if (host_.document.isPerformance())
             host_.synth.sendPerformance();
@@ -644,7 +647,7 @@ void EmulatorController::tick1Hz()
         host_.synth.restartLink();
         return;
     }
-    if (emulatedFresh_ || flashCompressing_)
+    if (emulatedFresh_ || flashCompressing_ || host_.synth.bulkTransferActive())
         return;
     const auto changes = emulated_->flashChanges();
     if (changes == flashSeen_) {
