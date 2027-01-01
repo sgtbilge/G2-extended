@@ -35,8 +35,9 @@ public:
     std::uint16_t virtualUsbPort() const;
     bool virtualUsbClientConnected() const;
 
-    // Connects `synth` to `engine` either directly (when sharing is off) or through the local TCP bridge
-    // (when sharing is on), while keeping the localhost Virtual USB port ready for iPad Simulator handover.
+    // Connects `synth` to `engine` through an in-process BridgeServer (loopback-only when sharing is off,
+    // LAN + Bonjour when sharing is on) so BOTH G2-extended and any Simulator Direct USB client on
+    // 127.0.0.1:17621 stay simultaneously synced without parking the desktop editor.
     bool attach(EmulatedSoundEngine& engine, g2ui::SynthSync& synth, const g2::proto::PanelWheels& initialWheels,
                 AnalogCallback onAnalog, juce::String* error = nullptr);
     void detach();
@@ -44,7 +45,6 @@ public:
 
 private:
     bool attachDesktopLink(juce::String* error = nullptr);
-    void parkDesktopLinkForVirtualUsb();
 
     struct Bridge;
     struct VirtualUsbWatch;

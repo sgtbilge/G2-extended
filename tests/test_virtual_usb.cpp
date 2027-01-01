@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "g2/bridge/bridge_link.hpp"
+#include "g2/bridge/bridge_usb_adapter.hpp"
+#include "g2/bridge/server.hpp"
 #include "g2/bridge/virtual_usb.hpp"
 #include "g2/edit.hpp"
 #include "g2/proto/emulator.hpp"
@@ -231,4 +234,117 @@ TEST_CASE("Virtual USB mirrors exact Emulated G2 OS PanelMirrorState LEDs, rings
     REQUIRE(waitUntil([&] { return receivedAnalog.has_value(); }, &hostLink));
     CHECK(receivedAnalog->first == PanelAnalogControl::ModWheel);
     CHECK(std::abs(receivedAnalog->second - 0.90f) < 0.002f);
+}
+
+TEST_CASE("BridgeUsbAdapter keeps desktop host live while Simulator Virtual USB cable is connected", "[virtual_usb]")
+{
+    // Reproduces and guards against the "No Cat" bug: when G2Tablet in the iPad Simulator
+    // connects to 127.0.0.1:17621 at startup (even before G2-extended has uploaded its
+    // initial patch), G2-extended's desktop link must NEVER be parked — both G2-extended
+    // and Simulator Direct USB stay live and sync patches, parameters, and flash bidirectionally.
+    auto directLink = LocalLink::virtualG2();
+    Emulator* emu = directLink->emulator();
+    REQUIRE(emu != nullptr);
+    emu->state().settings.memoryProtect = false;
+
+    BridgeServer::Options serverOpts;
+    serverOpts.socketPath.clear();
+    serverOpts.tcpListen = true;
+    serverOpts.tcpHost = "127.0.0.1";
+    serverOpts.tcpPort = 0;
+    serverOpts.requireTcpAuth = true;
+    serverOpts.adminToken = "local-admin-token";
+    serverOpts.stay = true;
+
+    BridgeServer bridgeServer(std::move(directLink), serverOpts);
+    std::string bindErr;
+    REQUIRE(bridgeServer.start(&bindErr));
+    REQUIRE(bridgeServer.tcpPort() != 0);
+
+    BridgeLink::Options adminLinkOpts;
+    adminLinkOpts.socketPath.clear();
+    adminLinkOpts.tcpHost = "127.0.0.1";
+    adminLinkOpts.tcpPort = bridgeServer.tcpPort();
+    adminLinkOpts.authToken = "local-admin-token";
+    adminLinkOpts.reconnectMs = 10;
+
+    // 1. Simulator connects over Virtual USB BEFORE desktop sends its initial patch.
+    BridgeUsbAdapter usbAdapter(adminLinkOpts, /*injectIsp1181Zlps=*/true);
+    VirtualUsbServer usbServer;
+    usbServer.setStandaloneDevice(usbAdapter.devicePort());
+    REQUIRE(usbServer.start(0, &bindErr));
+
+    LocalLink simUsbLink(std::make_unique<VirtualUsbTransport>(usbServer.port(), /*reconnectMs=*/15));
+    BridgeLink desktopLink(adminLinkOpts);
+
+    auto pumpAll = [&](const std::function<bool()>& pred) {
+        for (int i = 0; i < 4000; ++i) {
+            bridgeServer.pump(0);
+            desktopLink.tick();
+            usbAdapter.tick();
+            bridgeServer.pump(0);
+            simUsbLink.tick();
+            if (pred())
+                return true;
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+        }
+        return false;
+    };
+
+    REQUIRE(pumpAll([&] { return desktopLink.synced() && simUsbLink.synced(); }));
+
+    // 2. Desktop uploads initial patch via sendPerformance (SynthSync::sendPatchAlone() path that clears "No Cat").
+    Patch pMain = Patch::makeDefault();
+    const u8 oscMod = edit::addModule(pMain, Location::Va, 7, 0, 0); // OscB
+    desktopLink.sendPerformance(Performance::playing(pMain, "MainEmuLoaded"), "MainEmuLoaded", false);
+
+    REQUIRE(pumpAll([&] {
+        return emu->state().slots[0].name == "MainEmuLoaded"
+            && simUsbLink.state().slots[0].name == "MainEmuLoaded";
+    }));
+    CHECK(desktopLink.synced());
+    CHECK(simUsbLink.state().slots[0].patch.va.modules.size() == 1);
+
+    // 3. Desktop loads another patch into Slot A while Simulator USB stays plugged in.
+    Patch pNext = pMain;
+    edit::addModule(pNext, Location::Va, 87, 1, 0); // FltClassic
+    desktopLink.sendPatch(0, pNext, "MainPatchTwo");
+
+    REQUIRE(pumpAll([&] {
+        return emu->state().slots[0].name == "MainPatchTwo"
+            && simUsbLink.state().slots[0].name == "MainPatchTwo"
+            && simUsbLink.state().slots[0].patch.va.modules.size() == 2;
+    }));
+
+    // 4. Simulator Direct USB edits Slot B and turns a realtime parameter on Slot A -> desktop & emu both update!
+    Patch pIpad = Patch::makeDefault();
+    edit::addModule(pIpad, Location::Va, 20, 0, 0); // EnvADSR
+    simUsbLink.sendPatch(1, pIpad, "FromIpadUsb");
+    simUsbLink.setParam(0, Location::Va, oscMod, 0, 101, 0);
+
+    REQUIRE(pumpAll([&] {
+        const auto* emuOsc = emu->state().slots[0].patch.va.find(oscMod);
+        const auto* deskOsc = desktopLink.state().slots[0].patch.va.find(oscMod);
+        return emu->state().slots[1].name == "FromIpadUsb"
+            && desktopLink.state().slots[1].name == "FromIpadUsb"
+            && emuOsc && !emuOsc->params.empty() && emuOsc->params[0][0] == 101
+            && deskOsc && !deskOsc->params.empty() && deskOsc->params[0][0] == 101;
+    }));
+
+    // 5. Desktop turns a realtime parameter on Slot A -> Simulator USB receives 16-byte Interrupt-IN 0x40!
+    desktopLink.setParam(0, Location::Va, oscMod, 1, 77, 0);
+    REQUIRE(pumpAll([&] {
+        const auto* simOsc = simUsbLink.state().slots[0].patch.va.find(oscMod);
+        return simOsc && !simOsc->params.empty() && simOsc->params[0].size() > 1 && simOsc->params[0][1] == 77;
+    }));
+
+    // 6. Simulator stores Slot B to flash bank 0:0 and loads it into Slot C -> emu, desktop, and Simulator all sync!
+    simUsbLink.storeToFlash(1, 0, 0);
+    REQUIRE(pumpAll([&] { return emu->flash()[0].count({0, 0}) == 1; }));
+    simUsbLink.loadFromFlash(2, 0, 0);
+    REQUIRE(pumpAll([&] {
+        return emu->state().slots[2].name == "FromIpadUsb"
+            && desktopLink.state().slots[2].name == "FromIpadUsb"
+            && simUsbLink.state().slots[2].name == "FromIpadUsb";
+    }));
 }

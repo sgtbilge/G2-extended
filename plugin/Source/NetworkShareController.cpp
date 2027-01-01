@@ -5,6 +5,7 @@
 #include "SynthSync.h"
 
 #include "g2/bridge/bridge_link.hpp"
+#include "g2/bridge/bridge_usb_adapter.hpp"
 #include "g2/bridge/server.hpp"
 #include "g2/bridge/virtual_usb.hpp"
 #include "g2emu/panel.hpp"
@@ -38,73 +39,11 @@ std::string randomHexToken()
     return buf;
 }
 
-// Dormant SynthLink installed on SynthSync (`Kind::Emulated`) while an external
-// USB host (G2Tablet in iPad Simulator) owns the Emulated G2's single ISP1181
-// USB port. Keeps EmulatedSoundEngine's 96 kHz DSPs, audio output, MIDI, and
-// Live Front Panel running uninterrupted while showing clear toolbar status.
-class ParkedUsbLink final : public g2::proto::SynthLink {
-public:
-    explicit ParkedUsbLink(std::string label) : label_(std::move(label)) {}
-
-    void setListener(Listener*) override {}
-    void tick() override {}
-    g2::proto::Status status() const override { return g2::proto::Status::NoDevice; }
-    bool synced() const override { return false; }
-    std::string statusLine() const override { return label_; }
-    const g2::proto::SynthState& state() const override { return empty_; }
-    void restart() override {}
-    void resync() override {}
-    void resyncSlot(int) override {}
-
-    void sendPatch(int, const g2::Patch&, const std::string&) override {}
-    void sendPerformance(const g2::Performance&, const std::string&, std::optional<bool>) override {}
-    void setParam(int, g2::Location, g2::u8, g2::u8, g2::u8, g2::u8) override {}
-    void selectParam(int, g2::Location, g2::u8, g2::u8) override {}
-    void setMorph(int, g2::Location, g2::u8, g2::u8, g2::u8, int, g2::u8, bool) override {}
-    void selectVariation(int, g2::u8) override {}
-    void copyVariation(int, g2::u8, g2::u8) override {}
-    void setMode(int, g2::Location, g2::u8, g2::u8, g2::u8) override {}
-    void assignKnob(int, int, g2::Location, g2::u8, g2::u8) override {}
-    void deassignKnob(int, int) override {}
-    void assignMidiCc(int, g2::u8, g2::Location, g2::u8, g2::u8) override {}
-    void deassignMidiCc(int, g2::u8) override {}
-    void selectSlot(int) override {}
-    void loadFromFlash(int, g2::u8, g2::u8) override {}
-    void storeToFlash(int, g2::u8, g2::u8) override {}
-    void playNote(g2::u8, bool) override {}
-    void edit(int, std::vector<g2::proto::Molecule>) override {}
-
-private:
-    std::string label_;
-    g2::proto::SynthState empty_{};
-};
-
 void drainMachineUsbIn(g2emu::Machine& machine)
 {
     g2emu::Machine::UsbIn unused;
     while (machine.usbTake(unused)) {
     }
-}
-
-g2::bridge::VirtualUsbDevicePort makeMachineUsbPort(g2emu::Machine& machine)
-{
-    machine.plugUsb();
-    drainMachineUsbIn(machine);
-
-    g2::bridge::VirtualUsbDevicePort port;
-    port.arrived = [&machine] { return machine.usbArrived(); };
-    port.takeIn = [&machine](bool& isBulk, std::vector<std::uint8_t>& data) {
-        g2emu::Machine::UsbIn in;
-        if (!machine.usbTake(in))
-            return false;
-        isBulk = in.bulk;
-        data = std::move(in.data);
-        return true;
-    };
-    port.sendOut = [&machine](std::span<const std::uint8_t> frame) {
-        machine.usbSend(frame);
-    };
-    return port;
 }
 
 // Mirrors EmulatorController's exact g2emu::PanelLed -> g2ui::PanelLed mapping so
@@ -184,18 +123,91 @@ g2::proto::PanelMirrorState capturePanelMirror(EmulatedSoundEngine& engine)
 
 } // namespace
 
+struct NetworkShareController::VirtualUsbWatch {
+    NetworkShareController& owner;
+    g2::bridge::VirtualUsbServer server;
+    std::unique_ptr<g2::bridge::BridgeUsbAdapter> adapter;
+    std::shared_ptr<int> alive = std::make_shared<int>(0);
+
+    explicit VirtualUsbWatch(NetworkShareController& o) : owner(o) {}
+
+    void attachAdapter(const g2::bridge::BridgeLink::Options& adminOpts)
+    {
+        // Replace the adapter cleanly after swapping the standalone device port so
+        // VirtualUsbServer's worker thread never touches a destroyed adapter.
+        auto next = std::make_unique<g2::bridge::BridgeUsbAdapter>(adminOpts, /*injectIsp1181Zlps=*/true);
+        server.setStandaloneDevice(next->devicePort());
+        adapter = std::move(next);
+    }
+
+    void detachAdapter()
+    {
+        g2::bridge::VirtualUsbDevicePort emptyPort;
+        emptyPort.arrived = [] { return false; };
+        emptyPort.takeIn = [](bool&, std::vector<std::uint8_t>&) { return false; };
+        emptyPort.sendOut = [](std::span<const std::uint8_t>) {};
+        server.setStandaloneDevice(std::move(emptyPort));
+        adapter.reset();
+    }
+
+    bool start(std::string* error = nullptr)
+    {
+        server.setPanelAnalogHandler([this, weakAlive = std::weak_ptr<int>(alive)](
+                                         g2::proto::PanelAnalogControl ctrl, float val) {
+            juce::MessageManager::callAsync([this, weakAlive, ctrl, val] {
+                if (!weakAlive.lock())
+                    return;
+                if (owner.onAnalog_)
+                    owner.onAnalog_(ctrl, val);
+            });
+        });
+        if (!server.start(g2::bridge::resolveVirtualUsbPort(), error))
+            return false;
+        server.setPanelWheels(owner.latestWheels_);
+        if (owner.engine_ != nullptr)
+            server.setPanelState(capturePanelMirror(*owner.engine_));
+        return true;
+    }
+
+    ~VirtualUsbWatch()
+    {
+        alive.reset();
+        server.stop();
+        adapter.reset();
+    }
+};
+
 struct NetworkShareController::Bridge final : private juce::Timer {
+    NetworkShareController& owner;
     EmulatedSoundEngine& engine;
     g2::bridge::BridgeServer server;
+    std::string adminToken;
+    bool publicLanShare = false;
     std::uint64_t lastPanelGeneration = 0;
     int panelPollDivider = 0;
 #ifdef __APPLE__
     DNSServiceRef bonjourRef = nullptr;
 #endif
 
-    Bridge(EmulatedSoundEngine& eng, std::unique_ptr<g2::proto::LocalLink> link, g2::bridge::BridgeServer::Options opts)
-        : engine(eng), server(std::move(link), std::move(opts))
+    Bridge(NetworkShareController& own, EmulatedSoundEngine& eng,
+           std::unique_ptr<g2::proto::LocalLink> link,
+           g2::bridge::BridgeServer::Options opts,
+           std::string adminTok,
+           bool lanShare)
+        : owner(own), engine(eng), server(std::move(link), std::move(opts)),
+          adminToken(std::move(adminTok)), publicLanShare(lanShare)
     {
+    }
+
+    g2::bridge::BridgeLink::Options localAdminLinkOptions() const
+    {
+        g2::bridge::BridgeLink::Options linkOpts;
+        linkOpts.socketPath.clear();
+        linkOpts.tcpHost = "127.0.0.1";
+        linkOpts.tcpPort = server.tcpPort();
+        linkOpts.authToken = adminToken;
+        linkOpts.reconnectMs = 50;
+        return linkOpts;
     }
 
     void syncPanelState(bool force = false)
@@ -204,7 +216,10 @@ struct NetworkShareController::Bridge final : private juce::Timer {
         if (!force && gen == lastPanelGeneration)
             return;
         lastPanelGeneration = gen;
-        server.setPanelState(capturePanelMirror(engine));
+        const auto mirror = capturePanelMirror(engine);
+        server.setPanelState(mirror);
+        if (owner.virtualUsb_ != nullptr)
+            owner.virtualUsb_->server.setPanelState(mirror);
     }
 
     bool start(std::string* error = nullptr)
@@ -212,20 +227,22 @@ struct NetworkShareController::Bridge final : private juce::Timer {
         if (!server.start(error))
             return false;
 #ifdef __APPLE__
-        // Advertise _g2bridge._tcp over Bonjour so G2Tablet discovers this desktop host (T-32).
-        std::vector<std::uint8_t> txt;
-        auto addTxt = [&](const char* kv) {
-            const auto len = static_cast<std::uint8_t>(std::strlen(kv));
-            txt.push_back(len);
-            txt.insert(txt.end(), kv, kv + len);
-        };
-        const std::string protoRec = "proto=" + std::to_string(g2::bridge::kProtocolVersion);
-        addTxt(protoRec.c_str());
-        addTxt("device=G2-extended");
-        addTxt("pin=required");
-        DNSServiceRegister(&bonjourRef, 0, 0, "G2-extended Emulated G2", "_g2bridge._tcp",
-                           nullptr, nullptr, htons(server.tcpPort()),
-                           static_cast<std::uint16_t>(txt.size()), txt.data(), nullptr, nullptr);
+        if (publicLanShare) {
+            // Advertise _g2bridge._tcp over Bonjour ONLY when the user enabled "Share on Network" (T-32).
+            std::vector<std::uint8_t> txt;
+            auto addTxt = [&](const char* kv) {
+                const auto len = static_cast<std::uint8_t>(std::strlen(kv));
+                txt.push_back(len);
+                txt.insert(txt.end(), kv, kv + len);
+            };
+            const std::string protoRec = "proto=" + std::to_string(g2::bridge::kProtocolVersion);
+            addTxt(protoRec.c_str());
+            addTxt("device=G2-extended");
+            addTxt("pin=required");
+            DNSServiceRegister(&bonjourRef, 0, 0, "G2-extended Emulated G2", "_g2bridge._tcp",
+                               nullptr, nullptr, htons(server.tcpPort()),
+                               static_cast<std::uint16_t>(txt.size()), txt.data(), nullptr, nullptr);
+        }
 #endif
         startTimerHz(100);
         return true;
@@ -246,75 +263,12 @@ private:
     void timerCallback() override
     {
         server.pump(0);
+        if (owner.virtualUsb_ != nullptr && owner.virtualUsb_->adapter != nullptr) {
+            owner.virtualUsb_->adapter->tick();
+            server.pump(0);
+            owner.virtualUsb_->adapter->tick();
+        }
         if (++panelPollDivider >= 3) { // ~33 Hz live OS panel LED/ring/LCD mirror
-            panelPollDivider = 0;
-            syncPanelState(false);
-        }
-    }
-};
-
-struct NetworkShareController::VirtualUsbWatch final : private juce::Timer {
-    NetworkShareController& owner;
-    g2::bridge::VirtualUsbServer server;
-    std::uint64_t lastPanelGeneration = 0;
-    int panelPollDivider = 0;
-    std::shared_ptr<int> alive = std::make_shared<int>(0);
-
-    explicit VirtualUsbWatch(NetworkShareController& o) : owner(o) {}
-
-    void syncPanelState(bool force = false)
-    {
-        if (owner.engine_ == nullptr)
-            return;
-        const auto gen = owner.engine_->machine().panel().generation;
-        if (!force && gen == lastPanelGeneration)
-            return;
-        lastPanelGeneration = gen;
-        server.setPanelState(capturePanelMirror(*owner.engine_));
-    }
-
-    bool start(std::string* error = nullptr)
-    {
-        server.setPanelAnalogHandler([this, weakAlive = std::weak_ptr<int>(alive)](
-                                         g2::proto::PanelAnalogControl ctrl, float val) {
-            juce::MessageManager::callAsync([this, weakAlive, ctrl, val] {
-                if (!weakAlive.lock())
-                    return;
-                if (owner.onAnalog_)
-                    owner.onAnalog_(ctrl, val);
-            });
-        });
-        if (!server.start(g2::bridge::resolveVirtualUsbPort(), error))
-            return false;
-        server.setPanelWheels(owner.latestWheels_);
-        syncPanelState(true);
-        startTimerHz(100);
-        return true;
-    }
-
-    ~VirtualUsbWatch() override
-    {
-        alive.reset();
-        stopTimer();
-        server.stop();
-    }
-
-private:
-    void timerCallback() override
-    {
-        if (owner.engine_ == nullptr || owner.synth_ == nullptr)
-            return;
-        const auto ev = server.pollHandover();
-        if (ev.clientWaitingForDevice) {
-            owner.parkDesktopLinkForVirtualUsb();
-            server.setPanelWheels(owner.latestWheels_);
-            syncPanelState(true);
-            server.activateDevice(makeMachineUsbPort(owner.engine_->machine()));
-        } else if (ev.clientDisconnected) {
-            drainMachineUsbIn(owner.engine_->machine());
-            owner.attachDesktopLink(nullptr);
-        }
-        if (server.clientConnected() && ++panelPollDivider >= 3) { // ~33 Hz live OS panel LED/ring/LCD mirror
             panelPollDivider = 0;
             syncPanelState(false);
         }
@@ -326,12 +280,14 @@ NetworkShareController::~NetworkShareController() = default;
 
 std::uint16_t NetworkShareController::port() const
 {
-    return bridge_ ? bridge_->server.tcpPort() : 0;
+    return (enabled_ && bridge_ && bridge_->publicLanShare) ? bridge_->server.tcpPort() : 0;
 }
 
 juce::String NetworkShareController::pin() const
 {
-    return bridge_ ? juce::String(bridge_->server.authToken()) : juce::String{};
+    return (enabled_ && bridge_ && bridge_->publicLanShare)
+        ? juce::String(bridge_->server.authToken())
+        : juce::String{};
 }
 
 std::uint16_t NetworkShareController::virtualUsbPort() const
@@ -353,12 +309,7 @@ bool NetworkShareController::setVirtualUsbEnabled(bool on, juce::String* error)
         return true;
 
     if (!on) {
-        const bool hadClient = virtualUsbClientConnected();
         virtualUsb_.reset();
-        if (hadClient) {
-            drainMachineUsbIn(engine_->machine());
-            attachDesktopLink(nullptr);
-        }
         return true;
     }
 
@@ -371,12 +322,16 @@ bool NetworkShareController::setVirtualUsbEnabled(bool on, juce::String* error)
                                      : juce::String(bindErr);
         return false;
     }
+    if (bridge_ != nullptr)
+        watch->attachAdapter(bridge_->localAdminLinkOptions());
     virtualUsb_ = std::move(watch);
     return true;
 }
 
 void NetworkShareController::detach()
 {
+    if (virtualUsb_ != nullptr)
+        virtualUsb_->detachAdapter();
     virtualUsb_.reset();
     bridge_.reset();
     engine_ = nullptr;
@@ -392,61 +347,56 @@ void NetworkShareController::setPanelWheels(const g2::proto::PanelWheels& wheels
         virtualUsb_->server.setPanelWheels(wheels);
 }
 
-void NetworkShareController::parkDesktopLinkForVirtualUsb()
-{
-    if (synth_ == nullptr)
-        return;
-    bridge_.reset();
-    const auto p = virtualUsbPort();
-    std::string msg = "Emulated G2 (USB -> Simulator";
-    if (p != 0)
-        msg += " :" + std::to_string(p);
-    msg += ")";
-    synth_->connectEmulated(std::make_unique<ParkedUsbLink>(std::move(msg)));
-}
-
 bool NetworkShareController::attachDesktopLink(juce::String* error)
 {
     if (engine_ == nullptr || synth_ == nullptr)
         return false;
 
+    if (virtualUsb_ != nullptr)
+        virtualUsb_->detachAdapter();
     bridge_.reset();
     drainMachineUsbIn(engine_->machine());
 
-    if (enabled_) {
+    auto startBridge = [&](bool lanShare, std::string* bindErrOut) -> bool {
         const std::string adminToken = randomHexToken();
         g2::bridge::BridgeServer::Options opts;
         opts.socketPath.clear();
         opts.tcpListen = true;
-        opts.tcpHost = "0.0.0.0"; // explicitly opted in via "Share on Network"
-        opts.tcpPort = g2::bridge::kDefaultTcpPort;
+        opts.tcpHost = lanShare ? "0.0.0.0" : "127.0.0.1";
+        opts.tcpPort = lanShare ? g2::bridge::kDefaultTcpPort : 0;
         opts.requireTcpAuth = true;
         opts.adminToken = adminToken;
         opts.allowTcpDestructiveOps = false;
         opts.stay = true;
-        auto next = std::make_unique<Bridge>(*engine_, g2emu::emulatedG2Link(engine_->machine()), opts);
+        auto next = std::make_unique<Bridge>(*this, *engine_, g2emu::emulatedG2Link(engine_->machine()),
+                                             std::move(opts), adminToken, lanShare);
+        if (!next->start(bindErrOut))
+            return false;
+        next->server.setPanelWheels(latestWheels_);
+        next->syncPanelState(true);
+        next->server.setPanelAnalogHandler(onAnalog_);
+        const auto adminOpts = next->localAdminLinkOptions();
+        bridge_ = std::move(next);
+        if (virtualUsb_ != nullptr)
+            virtualUsb_->attachAdapter(adminOpts);
+        synth_->connectEmulated(std::make_unique<g2::bridge::BridgeLink>(adminOpts));
+        return true;
+    };
+
+    if (enabled_) {
         std::string bindError;
-        if (next->start(&bindError)) {
-            next->server.setPanelWheels(latestWheels_);
-            next->syncPanelState(true);
-            next->server.setPanelAnalogHandler(onAnalog_);
-            const auto listenPort = next->server.tcpPort();
-            bridge_ = std::move(next);
-            g2::bridge::BridgeLink::Options linkOpts;
-            linkOpts.socketPath.clear();
-            linkOpts.tcpHost = "127.0.0.1";
-            linkOpts.tcpPort = listenPort;
-            linkOpts.authToken = adminToken;
-            linkOpts.reconnectMs = 100;
-            synth_->connectEmulated(std::make_unique<g2::bridge::BridgeLink>(linkOpts));
+        if (startBridge(/*lanShare=*/true, &bindError))
             return true;
-        }
         enabled_ = false;
         if (error != nullptr)
             *error = bindError.empty() ? juce::String("Could not bind TCP port 17620") : juce::String(bindError);
-        synth_->connectEmulated(g2emu::emulatedG2Link(engine_->machine()));
-        return false;
     }
+
+    std::string localErr;
+    if (startBridge(/*lanShare=*/false, &localErr))
+        return true;
+
+    // Fallback if even loopback ephemeral TCP failed: connect directly to Emulated G2.
     synth_->connectEmulated(g2emu::emulatedG2Link(engine_->machine()));
     return true;
 }
@@ -467,16 +417,8 @@ bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync
             virtualUsb_ = std::move(watch);
     }
 
-    if (virtualUsb_ != nullptr) {
+    if (virtualUsb_ != nullptr)
         virtualUsb_->server.setPanelWheels(latestWheels_);
-        virtualUsb_->syncPanelState(true);
-    }
-
-    if (virtualUsbClientConnected()) {
-        parkDesktopLinkForVirtualUsb();
-        virtualUsb_->server.activateDevice(makeMachineUsbPort(engine.machine()));
-        return true;
-    }
 
     return attachDesktopLink(error);
 }

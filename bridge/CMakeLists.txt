@@ -8,6 +8,7 @@ add_library(g2bridgelib STATIC
   src/wire.cpp
   src/server.cpp
   src/bridge_link.cpp
+  src/bridge_usb_adapter.cpp
   src/spawn.cpp
   src/virtual_usb.cpp
 )

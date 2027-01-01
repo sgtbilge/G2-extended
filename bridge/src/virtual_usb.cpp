@@ -511,9 +511,15 @@ struct VirtualUsbServer::Impl {
             // 3. Pump device -> host USB events (Arrived, 16-byte Interrupt-IN, Bulk-IN)
             //    plus live Emulated G2 front-panel sideband state.
             if (!waitingForDevice && activeDevice.arrived) {
-                if (!announcedArrival && activeDevice.arrived()) {
+                const bool nowArrived = activeDevice.arrived();
+                if (!announcedArrival && nowArrived) {
                     announcedArrival = true;
+                    panelStatePending = panelState.valid;
+                    panelWheelsPending = panelWheels.valid;
                     appendVirtualUsbPacket(txBuf, VirtualUsbEvent::Arrived);
+                } else if (announcedArrival && !nowArrived) {
+                    dropClientLocked(/*sendRemoved=*/true);
+                    return;
                 }
                 if (announcedArrival) {
                     if (activeDevice.takeIn) {
