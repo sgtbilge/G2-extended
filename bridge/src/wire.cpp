@@ -35,6 +35,13 @@ Writer& Writer::u32(std::uint32_t v)
     return *this;
 }
 
+Writer& Writer::u64(std::uint64_t v)
+{
+    for (int i = 0; i < 8; ++i)
+        out_.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    return *this;
+}
+
 Writer& Writer::bytes(std::span<const std::uint8_t> data)
 {
     u32(static_cast<std::uint32_t>(data.size()));
@@ -87,6 +94,14 @@ std::uint32_t Reader::u32()
     std::uint32_t v = 0;
     for (int i = 0; i < 4; ++i)
         v |= static_cast<std::uint32_t>(u8()) << (8 * i);
+    return v;
+}
+
+std::uint64_t Reader::u64()
+{
+    std::uint64_t v = 0;
+    for (int i = 0; i < 8; ++i)
+        v |= static_cast<std::uint64_t>(u8()) << (8 * i);
     return v;
 }
 

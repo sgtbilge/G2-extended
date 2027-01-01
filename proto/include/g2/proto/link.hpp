@@ -12,6 +12,7 @@
 
 #include "g2/proto/client.hpp"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,6 +40,45 @@ struct PanelWheels {
     float globalWheel1 = 0.5f;
     float globalWheel2 = 0.5f;
     float pitchStick = 0.5f; // spring-driven: 0.5 = center (never persisted)
+};
+
+// Live front-panel visual state (67 LEDs, 8x15 knob LED rings, 5x2 LCD lines) streamed
+// from a host running the emulated Nord G2 so remote tablet companions mirror the exact
+// OS-driven LEDs, rings, and LCDs bit-for-bit. LED bit indices 0..66 match g2ui::PanelLed.
+struct PanelMirrorState {
+    bool valid = false;
+    std::uint64_t ledMaskLo = 0;               // LEDs 0..63
+    std::uint64_t ledMaskHi = 0;               // LEDs 64..127 (64=ModWheel, 65=GlobalWheel1, 66=GlobalWheel2)
+    std::array<std::uint16_t, 8> ringMasks{};  // 15-bit LED collar per knob (bits 0..14)
+    bool hasDisplays = false;
+    std::array<std::array<std::string, 2>, 5> displayLines{}; // 5 LCDs x 2 rows
+
+    bool led(std::size_t index) const
+    {
+        if (index < 64)
+            return ((ledMaskLo >> index) & 1ULL) != 0;
+        if (index < 128)
+            return ((ledMaskHi >> (index - 64)) & 1ULL) != 0;
+        return false;
+    }
+
+    void setLed(std::size_t index, bool on)
+    {
+        if (index < 64) {
+            if (on)
+                ledMaskLo |= (1ULL << index);
+            else
+                ledMaskLo &= ~(1ULL << index);
+        } else if (index < 128) {
+            const auto b = index - 64;
+            if (on)
+                ledMaskHi |= (1ULL << b);
+            else
+                ledMaskHi &= ~(1ULL << b);
+        }
+    }
+
+    bool operator==(const PanelMirrorState&) const = default;
 };
 
 // Optional panel-wheel / pitch-stick capability exposed via SynthLink::panelControl() (X-43).

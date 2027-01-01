@@ -1020,4 +1020,25 @@ TEST_CASE("bridge sync: per-category revisions stay separated from LEDs and sync
     bridge.emulator().sendLeds(1, leds);
     REQUIRE(bridge.run({a.get(), b.get()}, [&] { return b->slotMutationRevision(1) > slot1MutBefore; }));
     CHECK(b->state().slots[1].patch.va.find(osc)->params[0][0] == 77);
+
+    // Live OS PanelState (67 LEDs + 8x15 knob rings + 5x2 LCD displays) syncs without bumping synth/flash/slot revisions.
+    const auto synthBeforePanel = b->synthRevision();
+    const auto flashBeforePanel = b->flashRevision();
+    const auto slot0BeforePanel = b->slotSnapshotRevision(0);
+    const auto ledBeforePanel = b->ledRevision();
+    PanelMirrorState ps;
+    ps.valid = true;
+    ps.setLed(5, true);  // Patch
+    ps.setLed(14, true); // FocusA
+    ps.setLed(25, true); // KnobUpper1
+    ps.setLed(64, true); // ModWheel
+    ps.ringMasks[0] = 0x0080; // center dot (segment 7)
+    ps.hasDisplays = true;
+    ps.displayLines[0] = {"A:EmuLivePatch  ", "Var 1  Pg A1    "};
+    bridge.server.setPanelState(ps);
+    REQUIRE(bridge.run({a.get(), b.get()}, [&] { return b->ledRevision() > ledBeforePanel && b->panelState().valid; }));
+    CHECK(b->panelState() == ps);
+    CHECK(b->synthRevision() == synthBeforePanel);
+    CHECK(b->flashRevision() == flashBeforePanel);
+    CHECK(b->slotSnapshotRevision(0) == slot0BeforePanel);
 }

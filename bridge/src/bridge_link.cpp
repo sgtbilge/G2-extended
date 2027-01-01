@@ -230,6 +230,7 @@ void BridgeLink::detach(LinkState nextState)
     in_ = MessageBuffer{};
     out_.clear();
     panelWheels_ = {};
+    panelState_ = {};
     linkState_ = nextState;
     ++stateRevision_;
     const auto delay = static_cast<std::uint64_t>((std::max)(1, currentReconnectMs_));
@@ -382,6 +383,27 @@ void BridgeLink::handle(const MessageBuffer::Message& m)
                 ? std::clamp(static_cast<float>(pitchRaw) / 65535.0f, 0.0f, 1.0f)
                 : 0.5f;
             ++panelAnalogRevision_;
+            ++stateRevision_;
+        }
+        return;
+    }
+    case MessageType::PanelState: {
+        PanelMirrorState ps;
+        ps.valid = r.u8() != 0;
+        ps.ledMaskLo = r.u64();
+        ps.ledMaskHi = r.u64();
+        for (auto& mask : ps.ringMasks)
+            mask = r.u16();
+        ps.hasDisplays = r.u8() != 0;
+        if (ps.hasDisplays) {
+            for (auto& disp : ps.displayLines) {
+                disp[0] = r.string();
+                disp[1] = r.string();
+            }
+        }
+        if (!r.failed()) {
+            panelState_ = std::move(ps);
+            ++ledRevision_;
             ++stateRevision_;
         }
         return;

@@ -346,6 +346,8 @@ void BridgeServer::handle(Editor& c, const MessageBuffer::Message& m)
         send(c, statusMessage());
         if (panelWheels_.valid)
             send(c, panelAnalogMessage());
+        if (panelState_.valid)
+            send(c, panelStateMessage());
         return;
     }
     case MessageType::Pong:
@@ -625,6 +627,32 @@ void BridgeServer::setPanelWheels(const PanelWheels& wheels)
     broadcast(panelAnalogMessage());
 }
 
+std::vector<std::uint8_t> BridgeServer::panelStateMessage() const
+{
+    Writer w(MessageType::PanelState);
+    w.u8(panelState_.valid ? 1 : 0);
+    w.u64(panelState_.ledMaskLo);
+    w.u64(panelState_.ledMaskHi);
+    for (const auto mask : panelState_.ringMasks)
+        w.u16(mask);
+    w.u8(panelState_.hasDisplays ? 1 : 0);
+    if (panelState_.hasDisplays) {
+        for (const auto& disp : panelState_.displayLines) {
+            w.string(disp[0]);
+            w.string(disp[1]);
+        }
+    }
+    return w.finish();
+}
+
+void BridgeServer::setPanelState(const PanelMirrorState& state)
+{
+    if (panelState_ == state)
+        return;
+    panelState_ = state;
+    broadcast(panelStateMessage());
+}
+
 void BridgeServer::sendSnapshot(Editor& c)
 {
     const auto& s = link_->state();
@@ -713,6 +741,8 @@ void BridgeServer::synced()
     broadcast(statusMessage());
     if (panelWheels_.valid)
         broadcast(panelAnalogMessage());
+    if (panelState_.valid)
+        broadcast(panelStateMessage());
 }
 void BridgeServer::slotChanged(int slot) { broadcast(eventMessage(EventKind::SlotChanged, slot)); }
 void BridgeServer::synthChanged() { broadcast(eventMessage(EventKind::SynthChanged, kSlotSynth)); }

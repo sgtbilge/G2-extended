@@ -117,8 +117,9 @@ public:
     proto::PanelControl* panelControl() override { return this; }
     const proto::PanelControl* panelControl() const override { return this; }
 
-    // Live stone wheel state reported by a bridge hosting an emulated G2 (if any).
+    // Live stone wheel & OS front-panel state reported by a bridge hosting an emulated G2 (if any).
     const PanelWheels& panelWheels() const override { return panelWheels_; }
+    const PanelMirrorState& panelState() const { return panelState_; }
     void setPanelAnalog(PanelAnalogControl control, float value) override;
 
 private:
@@ -168,6 +169,7 @@ private:
     std::array<std::uint64_t, proto::kSlots> slotSnapshotRevision_{};
     std::array<std::uint64_t, proto::kSlots> slotMutationRevision_{};
     PanelWheels panelWheels_;
+    PanelMirrorState panelState_;
 };
 
 // Starts the bridge executable detached from this process (it outlives it).

@@ -1,10 +1,12 @@
 #include "NetworkShareController.h"
 
 #include "EmulatedSoundEngine.h"
+#include "G2Panel.h"
 #include "SynthSync.h"
 
 #include "g2/bridge/bridge_link.hpp"
 #include "g2/bridge/server.hpp"
+#include "g2emu/panel.hpp"
 #include "g2emu/transport.hpp"
 
 #include <juce_events/juce_events.h>
@@ -34,17 +36,104 @@ std::string randomHexToken()
     return buf;
 }
 
+// Mirrors EmulatorController's exact g2emu::PanelLed -> g2ui::PanelLed mapping so
+// remote tablet companions render the exact same LEDs as the desktop Live panel.
+g2ui::PanelLed mapEmuLedToUi(g2emu::PanelLed l)
+{
+    using U = g2ui::PanelLed;
+    using E = g2emu::PanelLed;
+    const int i = static_cast<int>(l);
+    auto from = [i](E first, U uiFirst) { return static_cast<U>(static_cast<int>(uiFirst) + i - static_cast<int>(first)); };
+    if (l >= E::SlotA && l <= E::SlotD) return from(E::SlotA, U::FocusA);
+    if (l >= E::SlotKbA && l <= E::SlotKbD) return from(E::SlotKbA, U::SlotA);
+    if (l >= E::OctaveMinus2 && l <= E::OctavePlus2) return from(E::OctaveMinus2, U::Octave1);
+    if (l >= E::KbSplit1 && l <= E::KbSplit4) return from(E::KbSplit1, U::Split1);
+    if (l >= E::Variation1 && l <= E::Variation8) return from(E::Variation1, U::Var1);
+    if (l >= E::PageA && l <= E::PageE) return from(E::PageA, U::PageA);
+    if (l >= E::Page1 && l <= E::Page3) return from(E::Page1, U::Column1);
+    if (l >= E::Knob1 && l <= E::Knob8) return from(E::Knob1, U::KnobUpper1);
+    if (l >= E::Button1 && l <= E::Button8) return from(E::Button1, U::KnobLower1);
+    static constexpr std::pair<E, U> named[] = {
+        {E::Midi, U::Midi},
+        {E::Mic20, U::MicLow},
+        {E::Mic12, U::MicMid},
+        {E::Mic0, U::MicHigh},
+        {E::System, U::System},
+        {E::Patch, U::Patch},
+        {E::Store, U::Store},
+        {E::LoadPatch, U::LoadPatch},
+        {E::KbHold, U::KbHold},
+        {E::KbSplit, U::KbSplit},
+        {E::PerfMode, U::PerformanceMode},
+        {E::SubFunc, U::SubFunc},
+        {E::PatchSettings, U::PatchSettings},
+        {E::GlobalPanel, U::GlobalPanel},
+        {E::Morph, U::Morph},
+    };
+    for (const auto& [key, value] : named)
+        if (key == l)
+            return value;
+    return U::Count;
+}
+
+g2::proto::PanelMirrorState capturePanelMirror(EmulatedSoundEngine& engine)
+{
+    g2::proto::PanelMirrorState out;
+    const auto p = engine.machine().panel();
+    out.valid = true;
+    for (int i = 0; i < g2emu::PanelLedCount; ++i) {
+        if (!p.leds[static_cast<std::size_t>(i)])
+            continue;
+        const auto u = mapEmuLedToUi(static_cast<g2emu::PanelLed>(i));
+        if (u != g2ui::PanelLed::Count)
+            out.setLed(static_cast<std::size_t>(u), true);
+    }
+    for (const auto l : {g2ui::PanelLed::ModWheel, g2ui::PanelLed::GlobalWheel1, g2ui::PanelLed::GlobalWheel2})
+        out.setLed(static_cast<std::size_t>(l), true);
+
+    for (std::size_t k = 0; k < 8 && k < p.rings.size(); ++k) {
+        std::uint16_t mask = 0;
+        for (std::size_t s = 0; s < 15 && s < p.rings[k].size(); ++s)
+            if (p.rings[k][s])
+                mask |= static_cast<std::uint16_t>(1u << s);
+        out.ringMasks[k] = mask;
+    }
+
+    bool anyOn = false;
+    for (std::size_t d = 0; d < 5 && d < p.displays.size(); ++d) {
+        if (!p.displays[d].on)
+            continue;
+        anyOn = true;
+        out.displayLines[d][0] = p.displays[d].text(0);
+        out.displayLines[d][1] = p.displays[d].text(1);
+    }
+    out.hasDisplays = anyOn;
+    return out;
+}
+
 } // namespace
 
 struct NetworkShareController::Bridge final : private juce::Timer {
+    EmulatedSoundEngine& engine;
     g2::bridge::BridgeServer server;
+    std::uint64_t lastPanelGeneration = 0;
+    int panelPollDivider = 0;
 #ifdef __APPLE__
     DNSServiceRef bonjourRef = nullptr;
 #endif
 
-    Bridge(std::unique_ptr<g2::proto::LocalLink> link, g2::bridge::BridgeServer::Options opts)
-        : server(std::move(link), std::move(opts))
+    Bridge(EmulatedSoundEngine& eng, std::unique_ptr<g2::proto::LocalLink> link, g2::bridge::BridgeServer::Options opts)
+        : engine(eng), server(std::move(link), std::move(opts))
     {
+    }
+
+    void syncPanelState(bool force = false)
+    {
+        const auto gen = engine.machine().panel().generation;
+        if (!force && gen == lastPanelGeneration)
+            return;
+        lastPanelGeneration = gen;
+        server.setPanelState(capturePanelMirror(engine));
     }
 
     bool start(std::string* error = nullptr)
@@ -83,7 +172,14 @@ struct NetworkShareController::Bridge final : private juce::Timer {
     }
 
 private:
-    void timerCallback() override { server.pump(0); }
+    void timerCallback() override
+    {
+        server.pump(0);
+        if (++panelPollDivider >= 3) { // ~33 Hz live OS panel LED/ring/LCD mirror
+            panelPollDivider = 0;
+            syncPanelState(false);
+        }
+    }
 };
 
 NetworkShareController::NetworkShareController() = default;
@@ -127,10 +223,11 @@ bool NetworkShareController::attach(EmulatedSoundEngine& engine, g2ui::SynthSync
         opts.adminToken = adminToken;
         opts.allowTcpDestructiveOps = false;
         opts.stay = true;
-        auto next = std::make_unique<Bridge>(g2emu::emulatedG2Link(engine.machine()), opts);
+        auto next = std::make_unique<Bridge>(engine, g2emu::emulatedG2Link(engine.machine()), opts);
         std::string bindError;
         if (next->start(&bindError)) {
             next->server.setPanelWheels(initialWheels);
+            next->syncPanelState(true);
             next->server.setPanelAnalogHandler(std::move(onAnalog));
             const auto listenPort = next->server.tcpPort();
             bridge_ = std::move(next);

@@ -60,6 +60,7 @@ enum class MessageType : u8 {
     PanelAnalog = 0x87, // u8 valid, u16 modWheel, u16 globalWheel1, u16 globalWheel2, [u16 pitchStick] (0..65535 -> 0..1)
     Ping = 0x88,
     OpFailed = 0x89,    // u8 op, string reason
+    PanelState = 0x8A,  // u8 valid, u64 ledMaskLo, u64 ledMaskHi, 8*u16 ringMasks, u8 hasDisplays, [5*2*string]
 };
 
 enum class RefuseReason : u8 {
@@ -71,6 +72,7 @@ enum class RefuseReason : u8 {
 
 using proto::isValidPanelAnalogControl;
 using proto::PanelAnalogControl;
+using proto::PanelMirrorState;
 using proto::PanelWheels;
 
 // SynthLink calls, in Op messages (arguments in this order, slots as u8).
@@ -127,6 +129,7 @@ public:
     Writer& u8(std::uint8_t v);
     Writer& u16(std::uint16_t v);
     Writer& u32(std::uint32_t v);
+    Writer& u64(std::uint64_t v);
     Writer& bytes(std::span<const std::uint8_t> data);
     Writer& string(const std::string& s);
     Writer& molecule(const proto::Molecule& m); // as bytes
@@ -145,6 +148,7 @@ public:
     std::uint8_t u8();
     std::uint16_t u16();
     std::uint32_t u32();
+    std::uint64_t u64();
     std::span<const std::uint8_t> bytes();
     std::string string();
     std::optional<proto::Molecule> molecule();

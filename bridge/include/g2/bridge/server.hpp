@@ -78,6 +78,7 @@ public:
     // hosting an emulated G2 so remote tablet clients read & drive its persisted wheels).
     using PanelAnalogHandler = std::function<void(PanelAnalogControl control, float value)>;
     void setPanelWheels(const PanelWheels& wheels);
+    void setPanelState(const PanelMirrorState& state);
     void setPanelAnalogHandler(PanelAnalogHandler handler) { panelAnalogHandler_ = std::move(handler); }
 
 private:
@@ -118,6 +119,7 @@ private:
     void broadcastSnapshot();
     std::vector<std::uint8_t> statusMessage() const;
     std::vector<std::uint8_t> panelAnalogMessage() const;
+    std::vector<std::uint8_t> panelStateMessage() const;
     std::vector<std::uint8_t> eventMessage(EventKind kind, int slot, u8 value = 0,
                                            const proto::Molecule* molecule = nullptr) const;
     // Events for an edit an editor made, to the other editors.
@@ -160,6 +162,7 @@ private:
     std::deque<FlashOrigin> flashOrigins_;
     std::uint64_t idleSinceMs_ = 0;
     PanelWheels panelWheels_;
+    PanelMirrorState panelState_;
     PanelAnalogHandler panelAnalogHandler_;
 };
 
